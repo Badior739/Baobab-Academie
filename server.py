@@ -1,0 +1,1391 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+Baobab Académie — plateforme de formation en ligne burkinabè.
+Serveur 100 % bibliothèque standard Python (aucune installation requise) + SQLite.
+
+Lancer :  python3 server.py        (puis ouvrir http://localhost:8000)
+"""
+import os, sys, json, re, sqlite3, secrets, hashlib, hmac, time, mimetypes, threading, datetime, urllib.parse
+from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
+from http.cookies import SimpleCookie
+
+BASE = os.path.dirname(os.path.abspath(__file__))
+DATA = os.environ.get("BAOBAB_DATA", os.path.join(BASE, "data"))
+UPLOADS = os.path.join(DATA, "uploads")
+PUBLIC = os.path.join(BASE, "public")
+DB_PATH = os.path.join(DATA, "baobab.db")
+PORT = int(os.environ.get("PORT", "8000"))
+HOST = os.environ.get("HOST", "0.0.0.0")
+SECURE_COOKIE = os.environ.get("BAOBAB_HTTPS", "0") == "1"
+SESSION_DAYS = 30
+
+os.makedirs(UPLOADS, exist_ok=True)
+
+# ---------------------------------------------------------------- base de données
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS users(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, email TEXT UNIQUE NOT NULL,
+  phone TEXT DEFAULT '', pw_hash TEXT NOT NULL, pw_salt TEXT NOT NULL,
+  role TEXT NOT NULL DEFAULT 'apprenant', status TEXT NOT NULL DEFAULT 'actif',
+  bio TEXT DEFAULT '', avatar TEXT DEFAULT '', created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS sessions(
+  token TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, expires INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS categories(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE NOT NULL, icon TEXT DEFAULT 'layers', position INTEGER DEFAULT 0);
+CREATE TABLE IF NOT EXISTS courses(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, subtitle TEXT DEFAULT '', description TEXT DEFAULT '',
+  objectives TEXT DEFAULT '', category_id INTEGER NOT NULL REFERENCES categories(id),
+  instructor_id INTEGER NOT NULL REFERENCES users(id), price INTEGER DEFAULT 0,
+  level TEXT DEFAULT 'debutant', language TEXT DEFAULT 'Français', cover_color INTEGER DEFAULT 0,
+  cover_url TEXT DEFAULT '', status TEXT DEFAULT 'brouillon', review_note TEXT DEFAULT '',
+  created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS sections(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, course_id INTEGER NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
+  title TEXT NOT NULL, position INTEGER DEFAULT 0);
+CREATE TABLE IF NOT EXISTS lessons(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, section_id INTEGER NOT NULL REFERENCES sections(id) ON DELETE CASCADE,
+  title TEXT NOT NULL, type TEXT DEFAULT 'texte', content TEXT DEFAULT '', duration INTEGER DEFAULT 0,
+  position INTEGER DEFAULT 0, is_preview INTEGER DEFAULT 0);
+CREATE TABLE IF NOT EXISTS enrollments(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  course_id INTEGER NOT NULL REFERENCES courses(id) ON DELETE CASCADE, status TEXT NOT NULL,
+  amount INTEGER DEFAULT 0, commission_pct INTEGER DEFAULT 20, method TEXT DEFAULT '', reference TEXT DEFAULT '',
+  created_at TEXT NOT NULL, UNIQUE(user_id, course_id));
+CREATE TABLE IF NOT EXISTS progress(
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  lesson_id INTEGER NOT NULL REFERENCES lessons(id) ON DELETE CASCADE, PRIMARY KEY(user_id, lesson_id));
+CREATE TABLE IF NOT EXISTS reviews(
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  course_id INTEGER NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
+  rating INTEGER NOT NULL, comment TEXT DEFAULT '', created_at TEXT NOT NULL, PRIMARY KEY(user_id, course_id));
+CREATE TABLE IF NOT EXISTS quizzes(
+  course_id INTEGER PRIMARY KEY REFERENCES courses(id) ON DELETE CASCADE, pass_score INTEGER DEFAULT 70, questions TEXT DEFAULT '[]');
+CREATE TABLE IF NOT EXISTS quiz_attempts(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  course_id INTEGER NOT NULL REFERENCES courses(id) ON DELETE CASCADE, score INTEGER NOT NULL, created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS certificates(
+  code TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  course_id INTEGER NOT NULL REFERENCES courses(id) ON DELETE CASCADE, created_at TEXT NOT NULL, UNIQUE(user_id, course_id));
+CREATE TABLE IF NOT EXISTS payouts(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, instructor_id INTEGER NOT NULL REFERENCES users(id),
+  amount INTEGER NOT NULL, note TEXT DEFAULT '', created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS media(
+  filename TEXT PRIMARY KEY, user_id INTEGER, original TEXT, size INTEGER, created_at TEXT);
+CREATE INDEX IF NOT EXISTS i_sections ON sections(course_id);
+CREATE INDEX IF NOT EXISTS i_lessons ON lessons(section_id);
+CREATE INDEX IF NOT EXISTS i_enr_user ON enrollments(user_id);
+CREATE INDEX IF NOT EXISTS i_enr_course ON enrollments(course_id);
+"""
+
+DEFAULT_SETTINGS = {
+    "platform_name": "Baobab Académie",
+    "commission_pct": "20",       # part de la plateforme sur chaque vente (%)
+    "mode_test": "1",             # 1 = inscriptions payantes validées automatiquement (pour tester)
+    "moderation": "1",            # 1 = l'admin valide chaque cours avant publication
+    "max_video_mb": "500",
+    "pay_orange": "",             # numéro Orange Money de réception
+    "pay_moov": "",               # numéro Moov Money de réception
+    "pay_coris": "",              # numéro Coris Money de réception
+    "contact_email": "contact@baobab-academie.bf",
+    "contact_phone": "",
+}
+PUBLIC_SETTINGS = ["platform_name", "commission_pct", "mode_test", "pay_orange", "pay_moov", "pay_coris",
+                   "contact_email", "contact_phone", "max_video_mb"]
+
+_local = threading.local()
+
+
+def db():
+    c = getattr(_local, "conn", None)
+    if c is None:
+        c = sqlite3.connect(DB_PATH, timeout=30)
+        c.row_factory = sqlite3.Row
+        c.execute("PRAGMA foreign_keys=ON")
+        c.execute("PRAGMA journal_mode=WAL")
+        _local.conn = c
+    return c
+
+
+def q(sql, args=()):
+    return [dict(r) for r in db().execute(sql, args).fetchall()]
+
+
+def q1(sql, args=()):
+    r = db().execute(sql, args).fetchone()
+    return dict(r) if r else None
+
+
+def ex(sql, args=()):
+    c = db()
+    cur = c.execute(sql, args)
+    c.commit()
+    return cur.lastrowid
+
+
+def now():
+    return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def setting(key):
+    r = q1("SELECT value FROM settings WHERE key=?", (key,))
+    return r["value"] if r else DEFAULT_SETTINGS.get(key, "")
+
+
+def settings_all():
+    d = dict(DEFAULT_SETTINGS)
+    for r in q("SELECT key,value FROM settings"):
+        d[r["key"]] = r["value"]
+    return d
+
+
+# ---------------------------------------------------------------- sécurité
+def hash_pw(pw, salt=None):
+    salt = salt or secrets.token_hex(16)
+    h = hashlib.pbkdf2_hmac("sha256", pw.encode(), salt.encode(), 200_000).hex()
+    return h, salt
+
+
+def check_pw(pw, h, salt):
+    return hmac.compare_digest(hash_pw(pw, salt)[0], h)
+
+
+def sha(t):
+    return hashlib.sha256(t.encode()).hexdigest()
+
+
+_fail = {}
+_fail_lock = threading.Lock()
+
+
+def too_many_failures(key):
+    with _fail_lock:
+        lst = [t for t in _fail.get(key, []) if time.time() - t < 600]
+        _fail[key] = lst
+        return len(lst) >= 8
+
+
+def add_failure(key):
+    with _fail_lock:
+        _fail.setdefault(key, []).append(time.time())
+
+
+EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+class ApiError(Exception):
+    def __init__(self, status, msg):
+        self.status, self.msg = status, msg
+
+
+def bad(msg, status=400):
+    raise ApiError(status, msg)
+
+
+# ---------------------------------------------------------------- routage
+ROUTES = []
+
+
+def route(method, pattern, role=None):
+    def deco(fn):
+        ROUTES.append((method, re.compile("^" + pattern + "$"), role, fn))
+        return fn
+    return deco
+
+
+class Ctx:
+    def __init__(self, h, user, body, query):
+        self.h, self.user, self.body, self.query = h, user, body, query
+
+    def s(self, key, default="", maxlen=5000):
+        v = self.body.get(key, default)
+        if v is None:
+            v = default
+        return str(v).strip()[:maxlen]
+
+    def i(self, key, default=0):
+        try:
+            return int(self.body.get(key, default))
+        except (TypeError, ValueError):
+            return default
+
+
+def role_ok(user, role):
+    if role is None:
+        return True
+    if not user:
+        return False
+    if role == "auth":
+        return True
+    roles = role if isinstance(role, (tuple, list)) else (role,)
+    return user["role"] in roles
+
+
+# ---------------------------------------------------------------- helpers métier
+COURSE_SQL = """
+SELECT c.*, cat.name AS category_name, cat.icon AS category_icon, u.name AS instructor_name,
+ (SELECT ROUND(AVG(rating),1) FROM reviews r WHERE r.course_id=c.id) AS rating,
+ (SELECT COUNT(*) FROM reviews r WHERE r.course_id=c.id) AS rating_count,
+ (SELECT COUNT(*) FROM enrollments e WHERE e.course_id=c.id AND e.status='valide') AS students,
+ (SELECT COUNT(*) FROM lessons l JOIN sections s ON s.id=l.section_id WHERE s.course_id=c.id) AS lessons_count,
+ (SELECT COALESCE(SUM(l.duration),0) FROM lessons l JOIN sections s ON s.id=l.section_id WHERE s.course_id=c.id) AS duration
+FROM courses c JOIN categories cat ON cat.id=c.category_id JOIN users u ON u.id=c.instructor_id
+"""
+
+LEVELS = ("debutant", "intermediaire", "avance", "tous")
+
+
+def get_course(cid):
+    return q1(COURSE_SQL + " WHERE c.id=?", (cid,))
+
+
+def has_access(user, course):
+    if not user:
+        return False
+    if user["role"] == "admin" or course["instructor_id"] == user["id"]:
+        return True
+    return bool(q1("SELECT 1 FROM enrollments WHERE user_id=? AND course_id=? AND status='valide'",
+                   (user["id"], course["id"])))
+
+
+def course_curriculum(cid, with_content=False):
+    secs = q("SELECT id,title,position FROM sections WHERE course_id=? ORDER BY position,id", (cid,))
+    cols = "id,section_id,title,type,duration,position,is_preview" + (",content" if with_content else "")
+    for s in secs:
+        s["lessons"] = q(f"SELECT {cols} FROM lessons WHERE section_id=? ORDER BY position,id", (s["id"],))
+    return secs
+
+
+def lesson_ids(cid):
+    return [r["id"] for r in q(
+        "SELECT l.id FROM lessons l JOIN sections s ON s.id=l.section_id WHERE s.course_id=? ORDER BY s.position,s.id,l.position,l.id",
+        (cid,))]
+
+
+def user_progress(uid, cid):
+    ids = lesson_ids(cid)
+    if not ids:
+        return {"done": [], "total": 0, "pct": 0}
+    done = [r["lesson_id"] for r in q(
+        f"SELECT lesson_id FROM progress WHERE user_id=? AND lesson_id IN ({','.join('?' * len(ids))})", (uid, *ids))]
+    return {"done": done, "total": len(ids), "pct": round(100 * len(done) / len(ids))}
+
+
+def best_quiz_score(uid, cid):
+    r = q1("SELECT MAX(score) AS s FROM quiz_attempts WHERE user_id=? AND course_id=?", (uid, cid))
+    return r["s"] if r and r["s"] is not None else None
+
+
+def quiz_questions(cid):
+    r = q1("SELECT pass_score,questions FROM quizzes WHERE course_id=?", (cid,))
+    if not r:
+        return None
+    try:
+        qs = json.loads(r["questions"] or "[]")
+    except ValueError:
+        qs = []
+    if not qs:
+        return None
+    return {"pass_score": r["pass_score"], "questions": qs}
+
+
+def certificate_state(uid, cid):
+    prog = user_progress(uid, cid)
+    quiz = quiz_questions(cid)
+    best = best_quiz_score(uid, cid)
+    complete = prog["total"] > 0 and prog["pct"] == 100
+    quiz_ok = (quiz is None) or (best is not None and best >= quiz["pass_score"])
+    cert = q1("SELECT code,created_at FROM certificates WHERE user_id=? AND course_id=?", (uid, cid))
+    return {"eligible": complete and quiz_ok, "complete": complete, "quiz_ok": quiz_ok, "certificate": cert,
+            "quiz_best": best, "quiz_pass": quiz["pass_score"] if quiz else None}
+
+
+def own_course(ctx, cid):
+    c = get_course(cid)
+    if not c:
+        bad("Formation introuvable", 404)
+    if ctx.user["role"] != "admin" and c["instructor_id"] != ctx.user["id"]:
+        bad("Cette formation ne vous appartient pas", 403)
+    return c
+
+
+def clean_course_fields(ctx):
+    title = ctx.s("title", maxlen=150)
+    if len(title) < 5:
+        bad("Le titre doit contenir au moins 5 caractères")
+    cat = ctx.i("category_id")
+    if not q1("SELECT 1 FROM categories WHERE id=?", (cat,)):
+        bad("Choisissez une catégorie")
+    price = max(0, min(ctx.i("price"), 5_000_000))
+    level = ctx.s("level", "debutant")
+    if level not in LEVELS:
+        level = "debutant"
+    return dict(title=title, subtitle=ctx.s("subtitle", maxlen=200), description=ctx.s("description", maxlen=10000),
+                objectives=ctx.s("objectives", maxlen=3000), category_id=cat, price=price, level=level,
+                language=ctx.s("language", "Français", 40) or "Français",
+                cover_color=ctx.i("cover_color") % 8, cover_url=ctx.s("cover_url", maxlen=300))
+
+
+def earnings(instructor_id=None):
+    where = "e.status='valide' AND e.amount>0"
+    args = ()
+    if instructor_id:
+        where += " AND c.instructor_id=?"
+        args = (instructor_id,)
+    r = q1(f"SELECT COALESCE(SUM(e.amount),0) AS gross, COALESCE(SUM(e.amount*(100-e.commission_pct)/100),0) AS net "
+           f"FROM enrollments e JOIN courses c ON c.id=e.course_id WHERE {where}", args)
+    return r
+
+
+def public_user(u):
+    return {k: u[k] for k in ("id", "name", "email", "phone", "role", "status", "bio", "avatar", "created_at")}
+
+
+# ---------------------------------------------------------------- API : général / auth
+@route("GET", "/api/config")
+def api_config(ctx):
+    s = settings_all()
+    return {"settings": {k: s[k] for k in PUBLIC_SETTINGS},
+            "categories": q("SELECT c.*,(SELECT COUNT(*) FROM courses WHERE category_id=c.id AND status='publie') AS courses "
+                            "FROM categories c ORDER BY position,name")}
+
+
+@route("GET", "/api/home")
+def api_home(ctx):
+    one = lambda sql: q1(sql)["n"]
+    return {"stats": {"courses": one("SELECT COUNT(*) n FROM courses WHERE status='publie'"),
+                      "learners": one("SELECT COUNT(DISTINCT user_id) n FROM enrollments WHERE status='valide'"),
+                      "lessons": one("SELECT COUNT(*) n FROM lessons l JOIN sections s ON s.id=l.section_id JOIN courses c ON c.id=s.course_id WHERE c.status='publie'"),
+                      "certificates": one("SELECT COUNT(*) n FROM certificates")},
+            "reviews": q("SELECT r.rating,r.comment,u.name,c.title FROM reviews r JOIN users u ON u.id=r.user_id "
+                         "JOIN courses c ON c.id=r.course_id WHERE c.status='publie' AND length(r.comment)>=25 AND r.rating>=4 "
+                         "ORDER BY r.created_at DESC LIMIT 3")}
+
+
+@route("POST", "/api/auth/register")
+def api_register(ctx):
+    name, email, pw = ctx.s("name", maxlen=100), ctx.s("email", maxlen=150).lower(), ctx.s("password", maxlen=200)
+    role = ctx.s("role", "apprenant")
+    if len(name) < 3:
+        bad("Entrez votre nom complet")
+    if not EMAIL_RE.match(email):
+        bad("Adresse e-mail invalide")
+    if len(pw) < 6:
+        bad("Le mot de passe doit contenir au moins 6 caractères")
+    if role not in ("apprenant", "formateur"):
+        role = "apprenant"
+    if q1("SELECT 1 FROM users WHERE email=?", (email,)):
+        bad("Un compte existe déjà avec cette adresse e-mail", 409)
+    h, salt = hash_pw(pw)
+    status = "actif" if role == "apprenant" else "en_attente"
+    uid = ex("INSERT INTO users(name,email,phone,pw_hash,pw_salt,role,status,created_at) VALUES(?,?,?,?,?,?,?,?)",
+             (name, email, ctx.s("phone", maxlen=30), h, salt, role, status, now()))
+    return login_response(ctx, uid)
+
+
+def login_response(ctx, uid):
+    token = secrets.token_urlsafe(32)
+    ex("INSERT INTO sessions(token,user_id,expires) VALUES(?,?,?)", (sha(token), uid, int(time.time()) + SESSION_DAYS * 86400))
+    ctx.h.set_cookie = f"bs={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age={SESSION_DAYS * 86400}" + ("; Secure" if SECURE_COOKIE else "")
+    return {"user": public_user(q1("SELECT * FROM users WHERE id=?", (uid,)))}
+
+
+@route("POST", "/api/auth/login")
+def api_login(ctx):
+    email, pw = ctx.s("email", maxlen=150).lower(), ctx.s("password", maxlen=200)
+    key = ctx.h.client_address[0] + "|" + email
+    if too_many_failures(key):
+        bad("Trop de tentatives. Réessayez dans quelques minutes.", 429)
+    u = q1("SELECT * FROM users WHERE email=?", (email,))
+    if not u or not check_pw(pw, u["pw_hash"], u["pw_salt"]):
+        add_failure(key)
+        bad("E-mail ou mot de passe incorrect", 401)
+    if u["status"] == "suspendu":
+        bad("Ce compte est suspendu. Contactez l'administration.", 403)
+    return login_response(ctx, u["id"])
+
+
+@route("POST", "/api/auth/logout")
+def api_logout(ctx):
+    tok = ctx.h.get_cookie("bs")
+    if tok:
+        ex("DELETE FROM sessions WHERE token=?", (sha(tok),))
+    ctx.h.set_cookie = "bs=; Path=/; HttpOnly; Max-Age=0"
+    return {"ok": True}
+
+
+@route("GET", "/api/me")
+def api_me(ctx):
+    return {"user": public_user(ctx.user) if ctx.user else None}
+
+
+@route("PUT", "/api/me", "auth")
+def api_me_update(ctx):
+    name = ctx.s("name", maxlen=100)
+    if len(name) < 3:
+        bad("Entrez votre nom complet")
+    ex("UPDATE users SET name=?, phone=?, bio=?, avatar=? WHERE id=?",
+       (name, ctx.s("phone", maxlen=30), ctx.s("bio", maxlen=1500), ctx.s("avatar", maxlen=300), ctx.user["id"]))
+    new = ctx.s("new_password", maxlen=200)
+    if new:
+        if not check_pw(ctx.s("old_password", maxlen=200), ctx.user["pw_hash"], ctx.user["pw_salt"]):
+            bad("Ancien mot de passe incorrect")
+        if len(new) < 6:
+            bad("Le nouveau mot de passe doit contenir au moins 6 caractères")
+        h, salt = hash_pw(new)
+        ex("UPDATE users SET pw_hash=?, pw_salt=? WHERE id=?", (h, salt, ctx.user["id"]))
+    return {"user": public_user(q1("SELECT * FROM users WHERE id=?", (ctx.user["id"],)))}
+
+
+# ---------------------------------------------------------------- API : catalogue
+@route("GET", "/api/courses")
+def api_courses(ctx):
+    where, args = ["c.status='publie'"], []
+    qs = ctx.query.get("q", "").strip()
+    if qs:
+        where.append("(c.title LIKE ? OR c.subtitle LIKE ? OR c.description LIKE ? OR u.name LIKE ?)")
+        args += [f"%{qs}%"] * 4
+    if ctx.query.get("category", "").isdigit():
+        where.append("c.category_id=?")
+        args.append(int(ctx.query["category"]))
+    if ctx.query.get("level") in LEVELS[:3]:
+        where.append("c.level=?")
+        args.append(ctx.query["level"])
+    price = ctx.query.get("price")
+    if price == "free":
+        where.append("c.price=0")
+    elif price == "paid":
+        where.append("c.price>0")
+    order = {"populaires": "students DESC", "recents": "c.id DESC", "prix_asc": "c.price ASC",
+             "prix_desc": "c.price DESC", "notes": "COALESCE(rating,0) DESC"}.get(ctx.query.get("sort"), "students DESC, c.id DESC")
+    try:
+        limit = min(int(ctx.query.get("limit", 60)), 100)
+    except ValueError:
+        limit = 60
+    return {"courses": q(COURSE_SQL + " WHERE " + " AND ".join(where) + f" ORDER BY {order} LIMIT ?", (*args, limit))}
+
+
+@route("GET", r"/api/courses/(\d+)")
+def api_course(ctx, cid):
+    c = get_course(int(cid))
+    if not c:
+        bad("Formation introuvable", 404)
+    is_owner = bool(ctx.user and (ctx.user["role"] == "admin" or ctx.user["id"] == c["instructor_id"]))
+    if c["status"] != "publie" and not is_owner:
+        bad("Formation introuvable", 404)
+    c["sections"] = course_curriculum(c["id"])
+    inst = q1("SELECT id,name,bio,avatar FROM users WHERE id=?", (c["instructor_id"],))
+    inst["courses"] = q1("SELECT COUNT(*) n FROM courses WHERE instructor_id=? AND status='publie'", (inst["id"],))["n"]
+    inst["students"] = q1("SELECT COUNT(*) n FROM enrollments e JOIN courses c ON c.id=e.course_id "
+                          "WHERE c.instructor_id=? AND e.status='valide'", (inst["id"],))["n"]
+    c["instructor"] = inst
+    c["reviews"] = q("SELECT r.rating,r.comment,r.created_at,u.name FROM reviews r JOIN users u ON u.id=r.user_id "
+                     "WHERE r.course_id=? ORDER BY r.created_at DESC LIMIT 30", (c["id"],))
+    enr = q1("SELECT status,method,reference FROM enrollments WHERE user_id=? AND course_id=?", (ctx.user["id"], c["id"])) if ctx.user else None
+    c["enrollment"] = enr
+    c["is_owner"] = is_owner
+    c["has_quiz"] = quiz_questions(c["id"]) is not None
+    c["has_access"] = has_access(ctx.user, c)
+    return c
+
+
+@route("POST", r"/api/courses/(\d+)/enroll", "auth")
+def api_enroll(ctx, cid):
+    c = get_course(int(cid))
+    if not c or c["status"] != "publie":
+        bad("Formation indisponible", 404)
+    if c["instructor_id"] == ctx.user["id"]:
+        bad("Vous êtes le formateur de cette formation")
+    old = q1("SELECT * FROM enrollments WHERE user_id=? AND course_id=?", (ctx.user["id"], c["id"]))
+    if old and old["status"] in ("valide", "en_attente"):
+        bad("Vous êtes déjà inscrit(e) ou votre paiement est en cours de vérification")
+    commission = int(setting("commission_pct") or 20)
+    method, ref = ctx.s("method", maxlen=30), ctx.s("reference", maxlen=60)
+    if c["price"] == 0:
+        status, method, ref = "valide", "gratuit", ""
+    elif setting("mode_test") == "1":
+        status, method = "valide", method or "test"
+    else:
+        if method not in ("orange", "moov", "coris"):
+            bad("Choisissez un moyen de paiement")
+        if len(ref) < 4:
+            bad("Saisissez la référence de la transaction reçue par SMS")
+        status = "en_attente"
+    if old:
+        ex("UPDATE enrollments SET status=?,amount=?,commission_pct=?,method=?,reference=?,created_at=? WHERE id=?",
+           (status, c["price"], commission, method, ref, now(), old["id"]))
+    else:
+        ex("INSERT INTO enrollments(user_id,course_id,status,amount,commission_pct,method,reference,created_at) VALUES(?,?,?,?,?,?,?,?)",
+           (ctx.user["id"], c["id"], status, c["price"], commission, method, ref, now()))
+    return {"status": status}
+
+
+@route("GET", "/api/my/enrollments", "auth")
+def api_my_enrollments(ctx):
+    rows = q("SELECT e.id AS enrollment_id,e.status AS enrollment_status,e.method,e.amount,e.created_at AS enrolled_at,"
+             "c.id AS course_id FROM enrollments e JOIN courses c ON c.id=e.course_id WHERE e.user_id=? ORDER BY e.id DESC", (ctx.user["id"],))
+    out = []
+    for r in rows:
+        c = get_course(r["course_id"])
+        c.update(enrollment_status=r["enrollment_status"], enrolled_at=r["enrolled_at"], method=r["method"], paid=r["amount"])
+        if r["enrollment_status"] == "valide":
+            p = user_progress(ctx.user["id"], c["id"])
+            c["progress"] = p["pct"]
+            c["cert"] = certificate_state(ctx.user["id"], c["id"])["certificate"]
+        out.append(c)
+    return {"courses": out}
+
+
+# ---------------------------------------------------------------- API : apprentissage
+@route("GET", r"/api/learn/(\d+)", "auth")
+def api_learn(ctx, cid):
+    c = get_course(int(cid))
+    if not c:
+        bad("Formation introuvable", 404)
+    if not has_access(ctx.user, c):
+        bad("Vous n'avez pas accès à cette formation", 403)
+    c["sections"] = course_curriculum(c["id"], with_content=True)
+    c["progress"] = user_progress(ctx.user["id"], c["id"])
+    c["cert"] = certificate_state(ctx.user["id"], c["id"])
+    c["has_quiz"] = quiz_questions(c["id"]) is not None
+    c["my_review"] = q1("SELECT rating,comment FROM reviews WHERE user_id=? AND course_id=?", (ctx.user["id"], c["id"]))
+    return c
+
+
+@route("GET", r"/api/lessons/(\d+)")
+def api_lesson(ctx, lid):
+    l = q1("SELECT l.*,s.course_id FROM lessons l JOIN sections s ON s.id=l.section_id WHERE l.id=?", (int(lid),))
+    if not l:
+        bad("Leçon introuvable", 404)
+    c = get_course(l["course_id"])
+    if not l["is_preview"] and not has_access(ctx.user, c):
+        bad("Accès réservé aux inscrits", 403)
+    if c["status"] != "publie" and not has_access(ctx.user, c):
+        bad("Leçon introuvable", 404)
+    return l
+
+
+@route("POST", r"/api/lessons/(\d+)/complete", "auth")
+def api_complete(ctx, lid):
+    l = q1("SELECT l.id,s.course_id FROM lessons l JOIN sections s ON s.id=l.section_id WHERE l.id=?", (int(lid),))
+    if not l:
+        bad("Leçon introuvable", 404)
+    c = get_course(l["course_id"])
+    if not has_access(ctx.user, c):
+        bad("Accès refusé", 403)
+    if ctx.body.get("done", True):
+        ex("INSERT OR IGNORE INTO progress(user_id,lesson_id) VALUES(?,?)", (ctx.user["id"], l["id"]))
+    else:
+        ex("DELETE FROM progress WHERE user_id=? AND lesson_id=?", (ctx.user["id"], l["id"]))
+    return {"progress": user_progress(ctx.user["id"], c["id"]), "cert": certificate_state(ctx.user["id"], c["id"])}
+
+
+@route("POST", r"/api/courses/(\d+)/reviews", "auth")
+def api_review(ctx, cid):
+    c = get_course(int(cid))
+    if not c or not has_access(ctx.user, c) or c["instructor_id"] == ctx.user["id"]:
+        bad("Seuls les apprenants inscrits peuvent noter cette formation", 403)
+    rating = ctx.i("rating")
+    if not 1 <= rating <= 5:
+        bad("Note invalide (1 à 5)")
+    ex("INSERT INTO reviews(user_id,course_id,rating,comment,created_at) VALUES(?,?,?,?,?) "
+       "ON CONFLICT(user_id,course_id) DO UPDATE SET rating=excluded.rating, comment=excluded.comment",
+       (ctx.user["id"], c["id"], rating, ctx.s("comment", maxlen=1000), now()))
+    return {"ok": True}
+
+
+@route("GET", r"/api/courses/(\d+)/quiz", "auth")
+def api_quiz(ctx, cid):
+    c = get_course(int(cid))
+    if not c or not has_access(ctx.user, c):
+        bad("Accès refusé", 403)
+    qz = quiz_questions(c["id"])
+    if not qz:
+        bad("Cette formation n'a pas de quiz", 404)
+    return {"pass_score": qz["pass_score"], "best": best_quiz_score(ctx.user["id"], c["id"]),
+            "questions": [{"q": x["q"], "options": x["options"]} for x in qz["questions"]]}
+
+
+@route("POST", r"/api/courses/(\d+)/quiz", "auth")
+def api_quiz_submit(ctx, cid):
+    c = get_course(int(cid))
+    if not c or not has_access(ctx.user, c):
+        bad("Accès refusé", 403)
+    qz = quiz_questions(c["id"])
+    if not qz:
+        bad("Cette formation n'a pas de quiz", 404)
+    answers = ctx.body.get("answers") or []
+    results, good = [], 0
+    for idx, qu in enumerate(qz["questions"]):
+        a = answers[idx] if idx < len(answers) else None
+        ok = a == qu["answer"]
+        good += ok
+        results.append({"correct": ok, "answer": qu["answer"], "explanation": qu.get("explanation", "")})
+    score = round(100 * good / len(qz["questions"]))
+    ex("INSERT INTO quiz_attempts(user_id,course_id,score,created_at) VALUES(?,?,?,?)", (ctx.user["id"], c["id"], score, now()))
+    return {"score": score, "passed": score >= qz["pass_score"], "pass_score": qz["pass_score"], "results": results,
+            "cert": certificate_state(ctx.user["id"], c["id"])}
+
+
+@route("POST", r"/api/courses/(\d+)/certificate", "auth")
+def api_make_cert(ctx, cid):
+    c = get_course(int(cid))
+    if not c or not has_access(ctx.user, c):
+        bad("Accès refusé", 403)
+    st = certificate_state(ctx.user["id"], c["id"])
+    if not st["eligible"]:
+        bad("Terminez toutes les leçons (et réussissez le quiz) pour obtenir votre certificat")
+    if not st["certificate"]:
+        code = "BA-" + secrets.token_hex(4).upper() + "-" + str(c["id"])
+        ex("INSERT INTO certificates(code,user_id,course_id,created_at) VALUES(?,?,?,?)", (code, ctx.user["id"], c["id"], now()))
+    return {"cert": certificate_state(ctx.user["id"], c["id"])["certificate"]}
+
+
+@route("GET", r"/api/certificates/([A-Za-z0-9\-]+)")
+def api_cert(ctx, code):
+    r = q1("SELECT ce.code,ce.created_at,u.name AS learner,c.title,c.level,i.name AS instructor,"
+           "(SELECT COALESCE(SUM(l.duration),0) FROM lessons l JOIN sections s ON s.id=l.section_id WHERE s.course_id=c.id) AS duration "
+           "FROM certificates ce JOIN users u ON u.id=ce.user_id JOIN courses c ON c.id=ce.course_id "
+           "JOIN users i ON i.id=c.instructor_id WHERE ce.code=?", (code.upper(),))
+    if not r:
+        bad("Certificat introuvable — code invalide", 404)
+    return r
+
+
+# ---------------------------------------------------------------- API : formateur
+@route("GET", "/api/instructor/stats", ("formateur", "admin"))
+def api_i_stats(ctx):
+    uid = ctx.user["id"]
+    e = earnings(uid)
+    paid = q1("SELECT COALESCE(SUM(amount),0) n FROM payouts WHERE instructor_id=?", (uid,))["n"]
+    courses = q("SELECT c.id,c.title,c.status,c.price,"
+                "(SELECT COUNT(*) FROM enrollments WHERE course_id=c.id AND status='valide') AS students,"
+                "(SELECT COALESCE(SUM(amount*(100-commission_pct)/100),0) FROM enrollments WHERE course_id=c.id AND status='valide') AS net "
+                "FROM courses c WHERE c.instructor_id=? ORDER BY c.id DESC", (uid,))
+    return {"students": q1("SELECT COUNT(DISTINCT e.user_id) n FROM enrollments e JOIN courses c ON c.id=e.course_id "
+                           "WHERE c.instructor_id=? AND e.status='valide'", (uid,))["n"],
+            "gross": e["gross"], "net": e["net"], "paid": paid, "balance": e["net"] - paid, "courses": courses,
+            "payouts": q("SELECT amount,note,created_at FROM payouts WHERE instructor_id=? ORDER BY id DESC LIMIT 20", (uid,))}
+
+
+@route("GET", "/api/instructor/courses", ("formateur", "admin"))
+def api_i_courses(ctx):
+    return {"courses": q(COURSE_SQL + " WHERE c.instructor_id=? ORDER BY c.id DESC", (ctx.user["id"],))}
+
+
+@route("POST", "/api/instructor/courses", ("formateur", "admin"))
+def api_i_create(ctx):
+    f = clean_course_fields(ctx)
+    cid = ex("INSERT INTO courses(title,subtitle,description,objectives,category_id,instructor_id,price,level,language,cover_color,cover_url,status,created_at,updated_at)"
+             " VALUES(?,?,?,?,?,?,?,?,?,?,?,'brouillon',?,?)",
+             (f["title"], f["subtitle"], f["description"], f["objectives"], f["category_id"], ctx.user["id"], f["price"],
+              f["level"], f["language"], f["cover_color"], f["cover_url"], now(), now()))
+    return {"id": cid}
+
+
+@route("GET", r"/api/instructor/courses/(\d+)", ("formateur", "admin"))
+def api_i_get(ctx, cid):
+    c = own_course(ctx, int(cid))
+    c["sections"] = course_curriculum(c["id"], with_content=True)
+    qz = q1("SELECT pass_score,questions FROM quizzes WHERE course_id=?", (c["id"],))
+    c["quiz"] = {"pass_score": qz["pass_score"], "questions": json.loads(qz["questions"] or "[]")} if qz else {"pass_score": 70, "questions": []}
+    return c
+
+
+@route("PUT", r"/api/instructor/courses/(\d+)", ("formateur", "admin"))
+def api_i_update(ctx, cid):
+    c = own_course(ctx, int(cid))
+    f = clean_course_fields(ctx)
+    ex("UPDATE courses SET title=?,subtitle=?,description=?,objectives=?,category_id=?,price=?,level=?,language=?,cover_color=?,cover_url=?,updated_at=? WHERE id=?",
+       (f["title"], f["subtitle"], f["description"], f["objectives"], f["category_id"], f["price"], f["level"], f["language"],
+        f["cover_color"], f["cover_url"], now(), c["id"]))
+    return {"ok": True}
+
+
+@route("DELETE", r"/api/instructor/courses/(\d+)", ("formateur", "admin"))
+def api_i_delete(ctx, cid):
+    c = own_course(ctx, int(cid))
+    if q1("SELECT 1 FROM enrollments WHERE course_id=? AND status IN ('valide','en_attente')", (c["id"],)):
+        bad("Suppression impossible : des apprenants sont inscrits. Repassez la formation en brouillon pour la retirer du catalogue.")
+    ex("DELETE FROM courses WHERE id=?", (c["id"],))
+    return {"ok": True}
+
+
+@route("POST", r"/api/instructor/courses/(\d+)/submit", ("formateur", "admin"))
+def api_i_submit(ctx, cid):
+    c = own_course(ctx, int(cid))
+    if ctx.user["role"] == "formateur" and ctx.user["status"] != "actif":
+        bad("Votre compte formateur doit d'abord être validé par l'administration", 403)
+    if c["lessons_count"] < 1:
+        bad("Ajoutez au moins une leçon avant de soumettre la formation")
+    if len(c["description"]) < 30:
+        bad("Rédigez une description (au moins 30 caractères) avant de soumettre la formation")
+    status = "publie" if (setting("moderation") != "1" or ctx.user["role"] == "admin") else "en_attente"
+    ex("UPDATE courses SET status=?,review_note='',updated_at=? WHERE id=?", (status, now(), c["id"]))
+    return {"status": status}
+
+
+@route("POST", r"/api/instructor/courses/(\d+)/unpublish", ("formateur", "admin"))
+def api_i_unpublish(ctx, cid):
+    c = own_course(ctx, int(cid))
+    ex("UPDATE courses SET status='brouillon',updated_at=? WHERE id=?", (now(), c["id"]))
+    return {"ok": True}
+
+
+@route("PUT", r"/api/instructor/courses/(\d+)/quiz", ("formateur", "admin"))
+def api_i_quiz(ctx, cid):
+    c = own_course(ctx, int(cid))
+    clean = []
+    for x in ctx.body.get("questions") or []:
+        text = str(x.get("q", "")).strip()[:500]
+        opts = [str(o).strip()[:300] for o in (x.get("options") or []) if str(o).strip()]
+        ans = x.get("answer")
+        if not text:
+            continue
+        if len(opts) < 2:
+            bad(f"La question « {text[:40]} » doit avoir au moins 2 réponses possibles")
+        if not isinstance(ans, int) or not 0 <= ans < len(opts):
+            bad(f"Indiquez la bonne réponse pour « {text[:40]} »")
+        clean.append({"q": text, "options": opts, "answer": ans, "explanation": str(x.get("explanation", "")).strip()[:500]})
+    ps = max(1, min(ctx.i("pass_score", 70), 100))
+    ex("INSERT INTO quizzes(course_id,pass_score,questions) VALUES(?,?,?) ON CONFLICT(course_id) DO UPDATE SET pass_score=excluded.pass_score,questions=excluded.questions",
+       (c["id"], ps, json.dumps(clean, ensure_ascii=False)))
+    return {"count": len(clean)}
+
+
+@route("POST", r"/api/instructor/courses/(\d+)/sections", ("formateur", "admin"))
+def api_i_add_section(ctx, cid):
+    c = own_course(ctx, int(cid))
+    title = ctx.s("title", maxlen=150)
+    if not title:
+        bad("Donnez un titre à la section")
+    pos = q1("SELECT COALESCE(MAX(position),0)+1 n FROM sections WHERE course_id=?", (c["id"],))["n"]
+    return {"id": ex("INSERT INTO sections(course_id,title,position) VALUES(?,?,?)", (c["id"], title, pos))}
+
+
+def own_section(ctx, sid):
+    s = q1("SELECT * FROM sections WHERE id=?", (sid,))
+    if not s:
+        bad("Section introuvable", 404)
+    own_course(ctx, s["course_id"])
+    return s
+
+
+def own_lesson(ctx, lid):
+    l = q1("SELECT l.*,s.course_id FROM lessons l JOIN sections s ON s.id=l.section_id WHERE l.id=?", (lid,))
+    if not l:
+        bad("Leçon introuvable", 404)
+    own_course(ctx, l["course_id"])
+    return l
+
+
+@route("PUT", r"/api/instructor/sections/(\d+)", ("formateur", "admin"))
+def api_i_section_upd(ctx, sid):
+    s = own_section(ctx, int(sid))
+    title = ctx.s("title", maxlen=150)
+    if not title:
+        bad("Donnez un titre à la section")
+    ex("UPDATE sections SET title=? WHERE id=?", (title, s["id"]))
+    return {"ok": True}
+
+
+@route("DELETE", r"/api/instructor/sections/(\d+)", ("formateur", "admin"))
+def api_i_section_del(ctx, sid):
+    s = own_section(ctx, int(sid))
+    ex("DELETE FROM sections WHERE id=?", (s["id"],))
+    return {"ok": True}
+
+
+def clean_lesson(ctx):
+    title = ctx.s("title", maxlen=150)
+    if not title:
+        bad("Donnez un titre à la leçon")
+    typ = ctx.s("type", "texte")
+    if typ not in ("texte", "video", "document"):
+        typ = "texte"
+    content = ctx.s("content", maxlen=60000)
+    if typ in ("video", "document") and content and not (content.startswith("/media/") or content.startswith("http")):
+        bad("Le lien doit commencer par http ou provenir d'un fichier téléversé")
+    return title, typ, content, max(0, min(ctx.i("duration"), 1000)), 1 if ctx.body.get("is_preview") else 0
+
+
+@route("POST", r"/api/instructor/sections/(\d+)/lessons", ("formateur", "admin"))
+def api_i_lesson_add(ctx, sid):
+    s = own_section(ctx, int(sid))
+    title, typ, content, dur, prev = clean_lesson(ctx)
+    pos = q1("SELECT COALESCE(MAX(position),0)+1 n FROM lessons WHERE section_id=?", (s["id"],))["n"]
+    return {"id": ex("INSERT INTO lessons(section_id,title,type,content,duration,position,is_preview) VALUES(?,?,?,?,?,?,?)",
+                     (s["id"], title, typ, content, dur, pos, prev))}
+
+
+@route("PUT", r"/api/instructor/lessons/(\d+)", ("formateur", "admin"))
+def api_i_lesson_upd(ctx, lid):
+    l = own_lesson(ctx, int(lid))
+    title, typ, content, dur, prev = clean_lesson(ctx)
+    ex("UPDATE lessons SET title=?,type=?,content=?,duration=?,is_preview=? WHERE id=?", (title, typ, content, dur, prev, l["id"]))
+    return {"ok": True}
+
+
+@route("DELETE", r"/api/instructor/lessons/(\d+)", ("formateur", "admin"))
+def api_i_lesson_del(ctx, lid):
+    l = own_lesson(ctx, int(lid))
+    ex("DELETE FROM lessons WHERE id=?", (l["id"],))
+    return {"ok": True}
+
+
+@route("POST", "/api/instructor/move", ("formateur", "admin"))
+def api_i_move(ctx):
+    kind, _id, d = ctx.s("kind"), ctx.i("id"), -1 if ctx.i("dir") < 0 else 1
+    if kind == "section":
+        s = own_section(ctx, _id)
+        sibs = q("SELECT id FROM sections WHERE course_id=? ORDER BY position,id", (s["course_id"],))
+        table = "sections"
+    elif kind == "lesson":
+        l = own_lesson(ctx, _id)
+        sibs = q("SELECT id FROM lessons WHERE section_id=? ORDER BY position,id", (l["section_id"],))
+        table = "lessons"
+    else:
+        bad("Type inconnu")
+    ids = [r["id"] for r in sibs]
+    i = ids.index(_id)
+    j = i + d
+    if 0 <= j < len(ids):
+        ids[i], ids[j] = ids[j], ids[i]
+    for pos, rid in enumerate(ids, 1):
+        ex(f"UPDATE {table} SET position=? WHERE id=?", (pos, rid))
+    return {"ok": True}
+
+
+@route("GET", r"/api/instructor/courses/(\d+)/students", ("formateur", "admin"))
+def api_i_students(ctx, cid):
+    c = own_course(ctx, int(cid))
+    rows = q("SELECT u.id,u.name,u.email,u.phone,e.created_at,e.amount FROM enrollments e JOIN users u ON u.id=e.user_id "
+             "WHERE e.course_id=? AND e.status='valide' ORDER BY e.id DESC", (c["id"],))
+    for r in rows:
+        r["progress"] = user_progress(r["id"], c["id"])["pct"]
+    return {"students": rows}
+
+
+# ---------------------------------------------------------------- API : téléversement & médias
+EXT = {"image": {"jpg", "jpeg", "png", "webp", "gif"}, "video": {"mp4", "webm", "mov", "m4v"},
+       "document": {"pdf", "doc", "docx", "ppt", "pptx", "xls", "xlsx", "zip", "txt"}}
+
+
+@route("POST", "/api/upload", ("formateur", "admin"))
+def api_upload(ctx):
+    kind = ctx.query.get("kind", "document")
+    if kind not in EXT:
+        bad("Type de fichier inconnu")
+    orig = os.path.basename(ctx.query.get("name", "fichier"))[:120]
+    ext = orig.rsplit(".", 1)[-1].lower() if "." in orig else ""
+    if ext not in EXT[kind]:
+        bad("Format non accepté (" + ", ".join(sorted(EXT[kind])) + ")")
+    limit = (8 if kind == "image" else int(setting("max_video_mb") or 500)) * 1024 * 1024
+    length = int(ctx.h.headers.get("Content-Length") or 0)
+    if length <= 0:
+        bad("Fichier vide")
+    if length > limit:
+        bad(f"Fichier trop volumineux (maximum {limit // 1048576} Mo)")
+    prefix = "pub_" if kind == "image" else "lec_"
+    fname = prefix + secrets.token_hex(10) + "." + ext
+    path = os.path.join(UPLOADS, fname)
+    left = length
+    with open(path, "wb") as f:
+        while left > 0:
+            chunk = ctx.h.rfile.read(min(1 << 20, left))
+            if not chunk:
+                break
+            f.write(chunk)
+            left -= len(chunk)
+    if left > 0:
+        os.remove(path)
+        bad("Envoi interrompu, réessayez")
+    ex("INSERT INTO media(filename,user_id,original,size,created_at) VALUES(?,?,?,?,?)", (fname, ctx.user["id"], orig, length, now()))
+    return {"url": "/media/" + fname, "name": orig, "size": length}
+
+
+def media_allowed(user, fname):
+    if fname.startswith("pub_"):
+        return True
+    if not user:
+        return False
+    if user["role"] == "admin":
+        return True
+    m = q1("SELECT user_id FROM media WHERE filename=?", (fname,))
+    if m and m["user_id"] == user["id"]:
+        return True
+    url = "/media/" + fname
+    rows = q("SELECT l.is_preview,s.course_id FROM lessons l JOIN sections s ON s.id=l.section_id WHERE l.content=?", (url,))
+    for r in rows:
+        if r["is_preview"]:
+            return True
+        if q1("SELECT 1 FROM enrollments WHERE user_id=? AND course_id=? AND status='valide'", (user["id"], r["course_id"])):
+            return True
+    return False
+
+
+# ---------------------------------------------------------------- API : administration
+@route("GET", "/api/admin/stats", "admin")
+def api_a_stats(ctx):
+    e = earnings()
+    days = []
+    for r in q("SELECT substr(created_at,1,10) d, COUNT(*) n, COALESCE(SUM(amount),0) a FROM enrollments "
+               "WHERE status='valide' AND created_at>=date('now','-13 days') GROUP BY d ORDER BY d"):
+        days.append(r)
+    return {"users": {r["role"]: r["n"] for r in q("SELECT role,COUNT(*) n FROM users GROUP BY role")},
+            "courses": {r["status"]: r["n"] for r in q("SELECT status,COUNT(*) n FROM courses GROUP BY status")},
+            "enrollments": q1("SELECT COUNT(*) n FROM enrollments WHERE status='valide'")["n"],
+            "gross": e["gross"], "platform": e["gross"] - e["net"], "instructors_share": e["net"],
+            "pending_payments": q1("SELECT COUNT(*) n FROM enrollments WHERE status='en_attente'")["n"],
+            "pending_courses": q1("SELECT COUNT(*) n FROM courses WHERE status='en_attente'")["n"],
+            "pending_instructors": q1("SELECT COUNT(*) n FROM users WHERE role='formateur' AND status='en_attente'")["n"],
+            "certificates": q1("SELECT COUNT(*) n FROM certificates")["n"], "days": days,
+            "top": q(COURSE_SQL + " WHERE c.status='publie' ORDER BY students DESC LIMIT 5")}
+
+
+@route("GET", "/api/admin/users", "admin")
+def api_a_users(ctx):
+    where, args = [], []
+    if ctx.query.get("role"):
+        where.append("role=?")
+        args.append(ctx.query["role"])
+    if ctx.query.get("status"):
+        where.append("status=?")
+        args.append(ctx.query["status"])
+    if ctx.query.get("q"):
+        where.append("(name LIKE ? OR email LIKE ?)")
+        args += [f"%{ctx.query['q']}%"] * 2
+    sql = "SELECT id,name,email,phone,role,status,created_at FROM users" + (" WHERE " + " AND ".join(where) if where else "") + " ORDER BY id DESC LIMIT 300"
+    return {"users": q(sql, args)}
+
+
+@route("PUT", r"/api/admin/users/(\d+)", "admin")
+def api_a_user_upd(ctx, uid):
+    u = q1("SELECT * FROM users WHERE id=?", (int(uid),))
+    if not u:
+        bad("Utilisateur introuvable", 404)
+    role, status = ctx.s("role", u["role"]), ctx.s("status", u["status"])
+    if role not in ("apprenant", "formateur", "admin") or status not in ("actif", "suspendu", "en_attente"):
+        bad("Valeur invalide")
+    if u["id"] == ctx.user["id"] and (role != "admin" or status != "actif"):
+        bad("Vous ne pouvez pas modifier votre propre accès administrateur")
+    ex("UPDATE users SET role=?,status=? WHERE id=?", (role, status, u["id"]))
+    if status == "suspendu":
+        ex("DELETE FROM sessions WHERE user_id=?", (u["id"],))
+    return {"ok": True}
+
+
+@route("POST", "/api/admin/users", "admin")
+def api_a_user_create(ctx):
+    name, email, pw, role = ctx.s("name", maxlen=100), ctx.s("email", maxlen=150).lower(), ctx.s("password", maxlen=200), ctx.s("role", "apprenant")
+    if len(name) < 3 or not EMAIL_RE.match(email) or len(pw) < 6 or role not in ("apprenant", "formateur", "admin"):
+        bad("Vérifiez le nom, l'e-mail, le rôle et le mot de passe (6 caractères minimum)")
+    if q1("SELECT 1 FROM users WHERE email=?", (email,)):
+        bad("Cette adresse e-mail est déjà utilisée", 409)
+    h, salt = hash_pw(pw)
+    return {"id": ex("INSERT INTO users(name,email,phone,pw_hash,pw_salt,role,status,created_at) VALUES(?,?,?,?,?,?,'actif',?)",
+                     (name, email, ctx.s("phone", maxlen=30), h, salt, role, now()))}
+
+
+@route("GET", "/api/admin/courses", "admin")
+def api_a_courses(ctx):
+    where, args = "", ()
+    if ctx.query.get("status"):
+        where, args = " WHERE c.status=?", (ctx.query["status"],)
+    return {"courses": q(COURSE_SQL + where + " ORDER BY CASE c.status WHEN 'en_attente' THEN 0 ELSE 1 END, c.id DESC LIMIT 300", args)}
+
+
+@route("POST", r"/api/admin/courses/(\d+)/decision", "admin")
+def api_a_course_decision(ctx, cid):
+    c = get_course(int(cid))
+    if not c:
+        bad("Formation introuvable", 404)
+    d = ctx.s("decision")
+    if d == "publier":
+        ex("UPDATE courses SET status='publie',review_note='' WHERE id=?", (c["id"],))
+    elif d == "refuser":
+        ex("UPDATE courses SET status='refuse',review_note=? WHERE id=?", (ctx.s("note", maxlen=500), c["id"]))
+    elif d == "depublier":
+        ex("UPDATE courses SET status='brouillon' WHERE id=?", (c["id"],))
+    else:
+        bad("Décision inconnue")
+    return {"ok": True}
+
+
+@route("GET", "/api/admin/payments", "admin")
+def api_a_payments(ctx):
+    where, args = "", ()
+    if ctx.query.get("status"):
+        where, args = " WHERE e.status=?", (ctx.query["status"],)
+    return {"payments": q("SELECT e.id,e.status,e.amount,e.method,e.reference,e.created_at,e.commission_pct,u.name AS learner,u.phone,"
+                          "c.title,i.name AS instructor FROM enrollments e JOIN users u ON u.id=e.user_id JOIN courses c ON c.id=e.course_id "
+                          "JOIN users i ON i.id=c.instructor_id" + where +
+                          " ORDER BY CASE e.status WHEN 'en_attente' THEN 0 ELSE 1 END, e.id DESC LIMIT 300", args)}
+
+
+@route("POST", r"/api/admin/payments/(\d+)/decision", "admin")
+def api_a_pay_decision(ctx, eid):
+    e = q1("SELECT * FROM enrollments WHERE id=?", (int(eid),))
+    if not e:
+        bad("Paiement introuvable", 404)
+    d = ctx.s("decision")
+    if d not in ("valide", "refuse"):
+        bad("Décision inconnue")
+    ex("UPDATE enrollments SET status=? WHERE id=?", (d, e["id"]))
+    return {"ok": True}
+
+
+@route("POST", "/api/admin/categories", "admin")
+def api_a_cat_add(ctx):
+    name = ctx.s("name", maxlen=60)
+    if not name:
+        bad("Donnez un nom à la catégorie")
+    if q1("SELECT 1 FROM categories WHERE name=?", (name,)):
+        bad("Cette catégorie existe déjà", 409)
+    pos = q1("SELECT COALESCE(MAX(position),0)+1 n FROM categories")["n"]
+    return {"id": ex("INSERT INTO categories(name,icon,position) VALUES(?,?,?)", (name, ctx.s("icon", "layers", 20) or "layers", pos))}
+
+
+@route("PUT", r"/api/admin/categories/(\d+)", "admin")
+def api_a_cat_upd(ctx, cid):
+    name = ctx.s("name", maxlen=60)
+    if not name:
+        bad("Donnez un nom à la catégorie")
+    ex("UPDATE categories SET name=?,icon=? WHERE id=?", (name, ctx.s("icon", "layers", 20) or "layers", int(cid)))
+    return {"ok": True}
+
+
+@route("DELETE", r"/api/admin/categories/(\d+)", "admin")
+def api_a_cat_del(ctx, cid):
+    if q1("SELECT 1 FROM courses WHERE category_id=?", (int(cid),)):
+        bad("Impossible : des formations utilisent cette catégorie")
+    ex("DELETE FROM categories WHERE id=?", (int(cid),))
+    return {"ok": True}
+
+
+@route("GET", "/api/admin/settings", "admin")
+def api_a_settings(ctx):
+    return {"settings": settings_all()}
+
+
+@route("PUT", "/api/admin/settings", "admin")
+def api_a_settings_upd(ctx):
+    for k, v in (ctx.body.get("settings") or {}).items():
+        if k not in DEFAULT_SETTINGS:
+            continue
+        v = str(v).strip()[:200]
+        if k == "commission_pct":
+            v = str(max(0, min(int(v or 0), 90)))
+        if k == "max_video_mb":
+            v = str(max(1, min(int(v or 500), 5000)))
+        ex("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", (k, v))
+    return {"ok": True}
+
+
+@route("GET", "/api/admin/payouts", "admin")
+def api_a_payouts(ctx):
+    rows = q("SELECT id,name,email,phone FROM users WHERE role IN ('formateur','admin') AND "
+             "(id IN (SELECT instructor_id FROM courses) OR id IN (SELECT instructor_id FROM payouts))")
+    for r in rows:
+        e = earnings(r["id"])
+        r["gross"], r["net"] = e["gross"], e["net"]
+        r["paid"] = q1("SELECT COALESCE(SUM(amount),0) n FROM payouts WHERE instructor_id=?", (r["id"],))["n"]
+        r["balance"] = r["net"] - r["paid"]
+    return {"instructors": rows,
+            "history": q("SELECT p.amount,p.note,p.created_at,u.name FROM payouts p JOIN users u ON u.id=p.instructor_id ORDER BY p.id DESC LIMIT 50")}
+
+
+@route("POST", "/api/admin/payouts", "admin")
+def api_a_payout_add(ctx):
+    iid, amount = ctx.i("instructor_id"), ctx.i("amount")
+    if amount <= 0 or not q1("SELECT 1 FROM users WHERE id=?", (iid,)):
+        bad("Montant ou formateur invalide")
+    ex("INSERT INTO payouts(instructor_id,amount,note,created_at) VALUES(?,?,?,?)", (iid, amount, ctx.s("note", maxlen=200), now()))
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------- données de démonstration
+CATEGORIES = [("Informatique & Numérique", "laptop"), ("Menuiserie & Bois", "square"), ("Couture & Mode", "scissors"),
+              ("Cuisine & Restauration", "utensils"), ("Agriculture & Élevage", "sprout"), ("Entrepreneuriat & Gestion", "trend"),
+              ("Électricité & Mécanique", "wrench"), ("Coiffure & Beauté", "sparkle"), ("Cordonnerie & Maroquinerie", "shoe"),
+              ("Langues & Communication", "chat"), ("Marketing digital", "megaphone"), ("Art & Artisanat", "palette")]
+
+DEMO = [
+    dict(title="Initiation à l'informatique : bien démarrer", cat="Informatique & Numérique", price=0, level="debutant", color=0,
+         subtitle="Comprendre l'ordinateur, Internet et l'e-mail, pas à pas et sans jargon.",
+         description="Cette formation gratuite s'adresse à toute personne qui n'a jamais ou très peu utilisé un ordinateur. Vous apprendrez à reconnaître les éléments d'un ordinateur, à l'utiliser sans crainte, à naviguer sur Internet et à créer votre adresse e-mail.",
+         objectives="Reconnaître les parties d'un ordinateur\nAllumer, utiliser et éteindre un ordinateur correctement\nNaviguer sur Internet en sécurité\nCréer et utiliser une adresse e-mail",
+         sections=[("Découvrir l'ordinateur", [
+             ("Les parties d'un ordinateur", 8, 1, "## Le matériel\nUn ordinateur est composé de plusieurs éléments qui travaillent ensemble.\n\n- **L'unité centrale** : le « cerveau » de la machine. Elle contient le processeur, la mémoire (RAM) et le disque de stockage.\n- **L'écran** : il affiche ce que fait l'ordinateur.\n- **Le clavier** : il sert à écrire du texte et des chiffres.\n- **La souris** : elle sert à déplacer le curseur et à cliquer.\n\n## À retenir\nSans électricité, rien ne fonctionne : pensez toujours à brancher votre ordinateur et, si possible, à utiliser un onduleur pour le protéger des coupures."),
+             ("Allumer, utiliser et éteindre", 10, 0, "## Allumer\nAppuyez une fois sur le bouton de l'unité centrale (ou du portable). Attendez que le bureau s'affiche.\n\n## Utiliser\n- Un **clic gauche** sélectionne ou ouvre.\n- Un **clic droit** ouvre un menu d'options.\n- Un **double clic** ouvre un dossier ou un programme.\n\n## Éteindre correctement\nNe coupez jamais le courant directement. Cliquez sur **Démarrer**, puis **Arrêter**. Cela évite d'abîmer vos fichiers.")]),
+             ("Internet et e-mail", [
+             ("Naviguer sur Internet", 12, 0, "## Le navigateur\nPour aller sur Internet, on utilise un **navigateur** : Chrome, Firefox, Edge...\n\n## Faire une recherche\nTapez votre question dans la barre de recherche, par exemple « prix du ciment à Ouagadougou ». Lisez plusieurs résultats avant de vous faire une opinion.\n\n## Prudence\n- Ne donnez jamais votre mot de passe à quelqu'un.\n- Méfiez-vous des messages qui promettent de l'argent facile.\n- Vérifiez l'adresse du site avant de saisir des informations."),
+             ("Créer et utiliser une adresse e-mail", 15, 0, "## Pourquoi une adresse e-mail ?\nElle sert à recevoir des messages, des documents, et à créer des comptes sur de nombreux services.\n\n## Créer un compte\n1. Ouvrez le site de votre fournisseur (par exemple Gmail).\n2. Cliquez sur **Créer un compte**.\n3. Choisissez une adresse simple, sans caractères compliqués.\n4. Choisissez un mot de passe long et notez-le dans un endroit sûr.\n\n## Envoyer un message\nCliquez sur **Écrire**, saisissez l'adresse du destinataire, un objet clair, votre message, puis **Envoyer**.")])],
+         quiz=[("Quel élément est le « cerveau » de l'ordinateur ?", ["L'écran", "L'unité centrale", "Le clavier", "La souris"], 1, "L'unité centrale contient le processeur, la mémoire et le stockage."),
+               ("Comment éteindre correctement un ordinateur ?", ["Débrancher le courant", "Fermer l'écran seulement", "Utiliser Démarrer puis Arrêter", "Appuyer sur toutes les touches"], 2, "Il faut toujours passer par le menu Démarrer pour protéger vos fichiers."),
+               ("Que faire si un message promet de l'argent facile ?", ["Répondre vite", "Donner mon mot de passe", "Me méfier et ne pas cliquer", "Le transférer à tous mes amis"], 2, "Ce sont très souvent des arnaques.")]),
+    dict(title="Menuiserie : fabriquer une table solide", cat="Menuiserie & Bois", price=15000, level="debutant", color=3,
+         subtitle="Du choix du bois à la finition : réalisez votre première table en bois massif.",
+         description="Apprenez les bases du métier de menuisier en fabriquant une table robuste. Vous verrez comment choisir le bois, utiliser les outils en sécurité, réaliser des assemblages solides et soigner la finition.",
+         objectives="Choisir et préparer le bois\nUtiliser les outils de base en sécurité\nRéaliser des assemblages solides\nPoncer et vernir proprement",
+         sections=[("Outils et matériaux", [
+             ("Les outils indispensables", 10, 1, "## Mesurer et tracer\n- Mètre ruban, équerre, crayon de menuisier.\n\n## Couper et raboter\n- Scie à main ou scie circulaire, rabot, ciseau à bois.\n\n## Assembler\n- Marteau, maillet, serre-joints, perceuse, colle à bois.\n\n## Sécurité\nPortez toujours des lunettes de protection et ne travaillez jamais avec des vêtements flottants près d'une machine."),
+             ("Bien choisir son bois", 12, 0, "## Les bois locaux\nAu Burkina, on trouve le **karité**, le **caïlcédrat (khaya)**, le **teck** ou le **melina** selon les régions et les budgets.\n\n## Critères de choix\n- Un bois **sec** ne se déforme pas.\n- Évitez les **nœuds** sur les pièces qui portent.\n- Vérifiez qu'il est **droit** en regardant le long de la planche.")]),
+             ("Fabrication de la table", [
+             ("Débit et préparation des pièces", 14, 0, "## Plan de coupe\nNotez toutes les dimensions avant de couper : plateau, 4 pieds, 4 traverses.\n\n## Règle d'or\n**Mesurez deux fois, coupez une fois.**\n\nRabotez ensuite chaque pièce pour obtenir des faces bien planes et des angles droits."),
+             ("Assemblage et finition", 18, 0, "## Assemblage\nAssemblez d'abord les pieds avec les traverses (deux « cadres »), puis reliez les cadres. Contrôlez l'équerrage avant que la colle ne sèche.\n\n## Finition\n1. Poncez au papier grain 80, puis 120, puis 180.\n2. Dépoussiérez.\n3. Appliquez le vernis ou l'huile en couches fines.")])],
+         quiz=[("Que faut-il faire avant de couper le bois ?", ["Couper directement", "Mesurer deux fois", "Chauffer le bois", "Mouiller le bois"], 1, "Mesurer deux fois évite de gaspiller du bois."),
+               ("Quel bois est le mieux adapté pour éviter les déformations ?", ["Un bois humide", "Un bois sec", "Un bois plein de nœuds", "Un bois tordu"], 1, "Un bois sec est plus stable.")]),
+    dict(title="Cuisine burkinabè : riz gras, tô et sauces", cat="Cuisine & Restauration", price=7500, level="debutant", color=5,
+         subtitle="Maîtrisez les grands classiques de la cuisine burkinabè.",
+         description="Que ce soit pour la maison ou pour vendre vos plats, cette formation vous apprend les recettes de base de la cuisine burkinabè avec des conseils d'hygiène, de dosage et de présentation.",
+         objectives="Réussir le riz gras\nPréparer un tô et ses sauces\nRespecter les règles d'hygiène\nCalculer le coût d'un plat",
+         sections=[("Les plats de base", [
+             ("Le riz gras réussi", 15, 1, "## Ingrédients (6 personnes)\n- 1 kg de riz, 4 tomates, 2 oignons, 100 g de concentré de tomate, huile, ail, piment, cube, sel.\n\n## Étapes\n1. Faites revenir oignons et ail dans l'huile.\n2. Ajoutez les tomates et le concentré, laissez réduire.\n3. Versez l'eau, assaisonnez, portez à ébullition.\n4. Ajoutez le riz lavé et laissez cuire à feu doux, à couvert."),
+             ("Le tô et la sauce gombo", 20, 0, "## Le tô\nDélayez la farine de mil ou de maïs dans de l'eau froide, versez dans l'eau bouillante et remuez vigoureusement jusqu'à obtenir une pâte lisse.\n\n## La sauce gombo\nCuisez les gombos coupés avec du poisson fumé, du soumbala, du piment et un peu de potasse pour un onctueux parfait.")]),
+             ("Hygiène et rentabilité", [
+             ("Règles d'hygiène", 9, 0, "## Les 5 règles\n- Se laver les mains avant et pendant la préparation.\n- Laver les légumes à l'eau propre.\n- Séparer cru et cuit.\n- Bien cuire la viande et le poisson.\n- Conserver les plats au frais et couverts."),
+             ("Calculer le prix de revient", 11, 0, "## Méthode\n1. Additionnez le coût de tous les ingrédients utilisés.\n2. Ajoutez gaz/charbon et emballages.\n3. Divisez par le nombre de portions.\n4. Ajoutez votre marge (par exemple 30 %).\n\nCela vous évite de vendre à perte.")])],
+         quiz=[]),
+    dict(title="Entrepreneuriat : bien gérer son petit commerce", cat="Entrepreneuriat & Gestion", price=10000, level="intermediaire", color=2,
+         subtitle="Tenir sa caisse, fixer ses prix et faire grandir son activité.",
+         description="Vous avez une boutique, un atelier ou une idée de commerce ? Apprenez à suivre vos entrées et sorties d'argent, fixer vos prix, gérer votre stock et séparer vos dépenses personnelles de celles de l'entreprise.",
+         objectives="Tenir un cahier de caisse\nFixer des prix rentables\nGérer son stock\nSéparer argent personnel et argent de l'activité",
+         sections=[("Les bases de la gestion", [
+             ("Le cahier de caisse", 10, 1, "## Pourquoi ?\nSans suivi, on ne sait jamais si l'on gagne ou si l'on perd de l'argent.\n\n## Comment faire\nChaque jour, notez dans deux colonnes :\n- **Entrées** : ce que vous encaissez.\n- **Sorties** : ce que vous dépensez.\n\nLe soir, calculez le solde et comparez-le à l'argent réellement en caisse."),
+             ("Fixer ses prix", 12, 0, "## Formule simple\n**Prix de vente = Coût d'achat + frais + marge**\n\nExemple : un article acheté 1 000 FCFA, avec 100 FCFA de frais et une marge de 30 % sur 1 100 donne : 1 100 + 330 = **1 430 FCFA**, soit un prix arrondi à 1 450 FCFA."),
+             ("Séparer argent personnel et professionnel", 8, 0, "## La règle\nFixez-vous un **salaire** chaque mois et ne prenez rien d'autre dans la caisse.\n\nCela protège votre activité et vous permet de voir son vrai résultat.")])],
+         quiz=[]),
+]
+
+
+def seed():
+    if q1("SELECT 1 FROM categories"):
+        return
+    for i, (n, ic) in enumerate(CATEGORIES, 1):
+        ex("INSERT INTO categories(name,icon,position) VALUES(?,?,?)", (n, ic, i))
+    for k, v in DEFAULT_SETTINGS.items():
+        ex("INSERT OR IGNORE INTO settings(key,value) VALUES(?,?)", (k, v))
+    if os.environ.get("BAOBAB_SEED_DEMO", "0") != "1":
+        return
+    accounts = [("Administrateur Baobab", "admin@baobab.bf", secrets.token_urlsafe(18), "admin", "actif", ""),
+                ("Aminata Ouédraogo", "formateur@baobab.bf", secrets.token_urlsafe(18), "formateur", "actif",
+                 "Formatrice polyvalente à Ouagadougou, passionnée par la transmission des savoir-faire."),
+                ("Issouf Traoré", "apprenant@baobab.bf", secrets.token_urlsafe(18), "apprenant", "actif", "")]
+    ids = {}
+    for name, email, pw, role, status, bio in accounts:
+        h, salt = hash_pw(pw)
+        ids[role] = ex("INSERT INTO users(name,email,pw_hash,pw_salt,role,status,bio,created_at) VALUES(?,?,?,?,?,?,?,?)",
+                       (name, email, h, salt, role, status, bio, now()))
+    print("Comptes de démonstration (mots de passe générés) :")
+    for _, email, pw, _, _, _ in accounts:
+        print(f"  {email} : {pw}")
+    for d in DEMO:
+        cat = q1("SELECT id FROM categories WHERE name=?", (d["cat"],))["id"]
+        cid = ex("INSERT INTO courses(title,subtitle,description,objectives,category_id,instructor_id,price,level,cover_color,status,created_at,updated_at)"
+                 " VALUES(?,?,?,?,?,?,?,?,?,'publie',?,?)",
+                 (d["title"], d["subtitle"], d["description"], d["objectives"], cat, ids["formateur"], d["price"], d["level"], d["color"], now(), now()))
+        for sp, (st, lessons) in enumerate(d["sections"], 1):
+            sid = ex("INSERT INTO sections(course_id,title,position) VALUES(?,?,?)", (cid, st, sp))
+            for lp, (lt, dur, prev, content) in enumerate(lessons, 1):
+                ex("INSERT INTO lessons(section_id,title,type,content,duration,position,is_preview) VALUES(?,?,'texte',?,?,?,?)",
+                   (sid, lt, content, dur, lp, prev))
+        if d["quiz"]:
+            qs = [{"q": a, "options": b, "answer": c, "explanation": e} for a, b, c, e in d["quiz"]]
+            ex("INSERT INTO quizzes(course_id,pass_score,questions) VALUES(?,?,?)", (cid, 60, json.dumps(qs, ensure_ascii=False)))
+    first = q1("SELECT id FROM courses ORDER BY id LIMIT 1")["id"]
+    ex("INSERT INTO enrollments(user_id,course_id,status,amount,commission_pct,method,created_at) VALUES(?,?,'valide',0,20,'gratuit',?)",
+       (ids["apprenant"], first, now()))
+    ex("INSERT INTO reviews(user_id,course_id,rating,comment,created_at) VALUES(?,?,5,'Très clair, merci beaucoup pour cette formation !',?)",
+       (ids["apprenant"], first, now()))
+
+
+# ---------------------------------------------------------------- serveur HTTP
+SEC_HEADERS = {"X-Content-Type-Options": "nosniff", "X-Frame-Options": "SAMEORIGIN", "Referrer-Policy": "same-origin"}
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "BaobabAcademie/1.0"
+    protocol_version = "HTTP/1.1"
+    set_cookie = None
+
+    def log_message(self, fmt, *args):
+        if os.environ.get("BAOBAB_QUIET") != "1":
+            sys.stderr.write("%s - %s\n" % (self.address_string(), fmt % args))
+
+    def get_cookie(self, name):
+        raw = self.headers.get("Cookie")
+        if not raw:
+            return None
+        c = SimpleCookie()
+        try:
+            c.load(raw)
+        except Exception:
+            return None
+        return c[name].value if name in c else None
+
+    def current_user(self):
+        tok = self.get_cookie("bs")
+        if not tok:
+            return None
+        r = q1("SELECT u.* FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token=? AND s.expires>?", (sha(tok), int(time.time())))
+        if r and r["status"] == "suspendu":
+            return None
+        return r
+
+    def send_json(self, status, obj):
+        data = json.dumps(obj, ensure_ascii=False).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        for k, v in SEC_HEADERS.items():
+            self.send_header(k, v)
+        if self.set_cookie:
+            self.send_header("Set-Cookie", self.set_cookie)
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(data)
+
+    def handle_any(self):
+        parsed = urllib.parse.urlparse(self.path)
+        path = urllib.parse.unquote(parsed.path)
+        self.set_cookie = None
+        try:
+            if path.startswith("/api/"):
+                return self.handle_api(path, parsed)
+            if self.command not in ("GET", "HEAD"):
+                return self.send_json(405, {"error": "Méthode non autorisée"})
+            if path.startswith("/media/"):
+                return self.handle_media(path[7:])
+            return self.handle_static(path)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        except Exception as e:  # noqa
+            import traceback
+            traceback.print_exc()
+            try:
+                self.send_json(500, {"error": "Erreur interne du serveur"})
+            except Exception:
+                pass
+
+    do_GET = do_POST = do_PUT = do_DELETE = do_HEAD = handle_any
+
+    def handle_api(self, path, parsed):
+        method = "GET" if self.command == "HEAD" else self.command
+        query = {k: v[0] for k, v in urllib.parse.parse_qs(parsed.query).items()}
+        user = self.current_user()
+        for m, rx, role, fn in ROUTES:
+            if m != method:
+                continue
+            mt = rx.match(path)
+            if not mt:
+                continue
+            try:
+                if method != "GET" and self.headers.get("X-Requested-With") != "baobab":
+                    bad("Requête refusée", 403)
+                if not role_ok(user, role):
+                    bad("Connexion requise" if not user else "Accès refusé", 401 if not user else 403)
+                body = {}
+                if method in ("POST", "PUT") and path != "/api/upload":
+                    n = int(self.headers.get("Content-Length") or 0)
+                    if n > 2_000_000:
+                        bad("Requête trop volumineuse", 413)
+                    raw = self.rfile.read(n) if n else b""
+                    try:
+                        body = json.loads(raw or b"{}")
+                    except ValueError:
+                        bad("Requête invalide")
+                    if not isinstance(body, dict):
+                        bad("Requête invalide")
+                ctx = Ctx(self, user, body, query)
+                out = fn(ctx, *mt.groups())
+                return self.send_json(200, out)
+            except ApiError as e:
+                return self.send_json(e.status, {"error": e.msg})
+        self.send_json(404, {"error": "Ressource introuvable"})
+
+    def send_file(self, fpath, cacheable, download_name=None):
+        size = os.path.getsize(fpath)
+        ctype = mimetypes.guess_type(fpath)[0] or "application/octet-stream"
+        if ctype.startswith("text/") or ctype in ("application/javascript", "application/json", "image/svg+xml"):
+            ctype += "; charset=utf-8"
+        start, end, status = 0, size - 1, 200
+        rng = self.headers.get("Range")
+        if rng:
+            m = re.match(r"bytes=(\d*)-(\d*)", rng)
+            if m:
+                a, b = m.groups()
+                if a == "" and b:
+                    start = max(0, size - int(b))
+                elif a:
+                    start = int(a)
+                    if b:
+                        end = min(int(b), size - 1)
+                if start > end or start >= size:
+                    self.send_response(416)
+                    self.send_header("Content-Range", f"bytes */{size}")
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                status = 206
+        length = end - start + 1
+        self.send_response(status)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Content-Length", str(length))
+        if status == 206:
+            self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+        self.send_header("Cache-Control", "public, max-age=3600" if cacheable else "no-cache")
+        for k, v in SEC_HEADERS.items():
+            self.send_header(k, v)
+        if download_name:
+            self.send_header("Content-Disposition", "inline; filename*=UTF-8''" + urllib.parse.quote(download_name))
+        self.end_headers()
+        if self.command == "HEAD":
+            return
+        with open(fpath, "rb") as f:
+            f.seek(start)
+            left = length
+            while left > 0:
+                chunk = f.read(min(1 << 18, left))
+                if not chunk:
+                    break
+                self.wfile.write(chunk)
+                left -= len(chunk)
+
+    def handle_media(self, name):
+        if not re.match(r"^(pub|lec)_[0-9a-f]{20}\.[a-z0-9]{2,5}$", name):
+            return self.send_json(404, {"error": "Fichier introuvable"})
+        fpath = os.path.join(UPLOADS, name)
+        if not os.path.isfile(fpath):
+            return self.send_json(404, {"error": "Fichier introuvable"})
+        if not media_allowed(self.current_user(), name):
+            return self.send_json(403, {"error": "Accès réservé aux inscrits"})
+        m = q1("SELECT original FROM media WHERE filename=?", (name,))
+        self.send_file(fpath, name.startswith("pub_"), m["original"] if m else None)
+
+    def handle_static(self, path):
+        rel = path.lstrip("/") or "index.html"
+        fpath = os.path.realpath(os.path.join(PUBLIC, rel))
+        if not fpath.startswith(os.path.realpath(PUBLIC) + os.sep) or not os.path.isfile(fpath):
+            fpath = os.path.join(PUBLIC, "index.html")  # SPA
+            rel = "index.html"
+        self.send_file(fpath, rel != "index.html" and not rel.endswith((".js", ".css")))
+
+
+def main():
+    db().executescript(SCHEMA)
+    seed()
+    srv = ThreadingHTTPServer((HOST, PORT), Handler)
+    srv.daemon_threads = True
+    print(f"\n  Baobab Académie démarrée sur http://localhost:{PORT}\n  Données : {DATA}\n  Ctrl+C pour arrêter\n")
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        print("\nArrêt.")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,18 @@
+# Service systemd (optionnel) — pour que la plateforme démarre toute seule.
+# 1) Adaptez User et les chemins  2) sudo cp baobab-academie.service /etc/systemd/system/
+# 3) sudo systemctl daemon-reload && sudo systemctl enable --now baobab-academie
+[Unit]
+Description=Baobab Academie
+After=network.target
+
+[Service]
+User=baobab
+WorkingDirectory=/opt/baobab-academie
+Environment=PORT=8000
+Environment=HOST=127.0.0.1
+Environment=BAOBAB_HTTPS=1
+ExecStart=/usr/bin/python3 /opt/baobab-academie/server.py
+Restart=always
+
+[Install]
+WantedBy=multi-user.target

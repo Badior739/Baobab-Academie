@@ -1,0 +1,85 @@
+# 🌳 Baobab Académie — plateforme de formation en ligne burkinabè
+
+Une plateforme « type Udemy » : catalogue de formations, espace **apprenant**, espace **formateur** et espace **administrateur**.
+Elle fonctionne avec **Python 3 uniquement** (aucune bibliothèque à installer) et une base **SQLite** (un simple fichier).
+
+
+## Nouveau design (v2)
+- Interface entièrement refaite : motifs inspirés du Faso Dan Fani et des façades de Tiébélé, polices Archivo Black + DM Sans (incluses, fonctionne hors ligne), défilement fluide, animations au scroll, section « comment ça marche » épinglée, compteurs, compteurs animés, cartes de formation à motifs par domaine.
+- Aucune étape de compilation : tout est dans `public/` (`fx.js` = animations/icônes/motifs, `app.js`, `learn.js`, `dash.js`, `style.css`). Le serveur reste en Python seul.
+- Les domaines utilisent une clé d'icône (laptop, scissors, utensils…) modifiable dans Admin > Catégories.
+- Nouvelle route publique `/api/home` (statistiques + avis pour l'accueil).
+- Une migration vers React/Next.js reste possible plus tard : l'API est déjà séparée du front.
+
+## 1. Installation et lancement (2 minutes)
+
+```bash
+unzip baobab-academie.zip
+cd baobab-academie
+python3 server.py          # ou : ./lancer.sh
+```
+
+Ouvrez ensuite **http://localhost:8000** dans le navigateur.
+Pour y accéder depuis un téléphone sur le même réseau : `http://ADRESSE-IP-DE-LA-MACHINE:8000`.
+
+Options (variables d'environnement) : `PORT=8000`, `HOST=0.0.0.0`, `BAOBAB_DATA=/chemin/donnees`,
+`BAOBAB_SEED_DEMO=1` (activer les comptes et formations de démonstration, désactivés par défaut), `BAOBAB_HTTPS=1` (derrière HTTPS).
+
+## 2. Données de démonstration
+
+Les comptes et formations de démonstration sont désactivés par défaut. Pour les activer lors d'un essai local, lancez
+`BAOBAB_SEED_DEMO=1 python3 server.py` ; les mots de passe aléatoires sont affichés une fois lors de la création de la base.
+Ne les activez pas sur un déploiement public. Pour créer un administrateur sans les données de démonstration, suivez le §6.
+
+## 3. Ce que fait la plateforme
+
+**Visiteur** : accueil, catalogue avec recherche et filtres (domaine, niveau, prix, tri), page de formation (programme, aperçus gratuits, avis, formateur), vérification publique des certificats.
+
+**Apprenant** : inscription, achat ou inscription gratuite, lecteur de cours (vidéo, texte, document), suivi de progression, quiz final, avis et notes, **certificat imprimable/PDF** avec code de vérification, historique des paiements.
+
+**Formateur** : création de formations, sections et leçons (vidéo YouTube/Vimeo **ou fichier téléversé**, texte, document PDF…), ordre modifiable, aperçus gratuits, quiz, liste des apprenants et de leur progression, revenus et soldes. Les comptes formateurs sont **validés par l'administrateur**, et chaque formation est relue avant publication.
+
+**Administrateur** : tableau de bord (utilisateurs, ventes, commission), validation des formations, des formateurs et des paiements, gestion des utilisateurs (suspension, création), catégories, **reversements aux formateurs**, paramètres (commission, mode test, modération, numéros de paiement).
+
+## 4. Décisions prises (modifiables)
+
+- **Nom / identité** : *Baobab Académie* — le baobab symbolise le savoir qui s'enracine et grandit. Couleurs du drapeau du Burkina : vert, or (jaune) et rouge.
+- **Commission** : 20 % pour la plateforme, 80 % pour le formateur (réglable dans Paramètres).
+- **Paiement** : **mode test activé par défaut** (inscription payante validée tout de suite, aucun vrai argent) pour que vous puissiez tout essayer. En le désactivant (Paramètres), l'apprenant paie par **Orange Money / Moov Money / Coris Money** vers vos numéros, saisit la référence de la transaction, et l'administrateur **valide** dans « Paiements ». Un paiement automatique (API Orange Money, CinetPay, PayDunya…) pourra être branché ensuite.
+- **Domaines** : Informatique, Menuiserie, Couture, Cuisine, Agriculture, Entrepreneuriat, Électricité/Mécanique, Coiffure, Cordonnerie, Langues, Marketing digital, Art & Artisanat (modifiables dans Administration → Catégories).
+- **Certificat** : délivré quand toutes les leçons sont terminées et le quiz (s'il existe) réussi.
+
+## 5. Mise en ligne sur un serveur (VPS)
+
+1. Copiez le dossier sur le serveur (ex. `/opt/baobab-academie`).
+2. Lancez-le comme service : voir `baobab-academie.service` (systemd).
+3. Mettez un HTTPS devant : voir `Caddyfile.exemple` (certificat automatique) et utilisez `BAOBAB_HTTPS=1`.
+4. **Stockage** : les vidéos téléversées sont dans `data/uploads/`. Sur un petit VPS, préférez des vidéos **YouTube (non répertoriées)** ou Vimeo, et gardez les téléversements pour les PDF et petites vidéos. La taille maximale est réglable (Paramètres).
+5. **Sauvegarde** : copiez régulièrement le dossier `data/` (base `baobab.db` + fichiers).
+
+## 6. Créer un administrateur sans les comptes de démonstration
+
+```bash
+BAOBAB_SEED_DEMO=0 python3 server.py    # première fois : crée seulement les catégories
+```
+Inscrivez-vous sur le site, puis promouvez votre compte :
+```bash
+sqlite3 data/baobab.db "UPDATE users SET role='admin', status='actif' WHERE email='vous@exemple.com';"
+```
+(ou, plus simple : gardez la démo pour la première connexion, créez votre vrai admin dans Administration → Utilisateurs, puis suspendez le compte de démonstration).
+
+## 7. Sécurité intégrée
+
+Mots de passe hachés (PBKDF2), sessions par cookie HttpOnly, limitation des tentatives de connexion, protection des contenus (une leçon ou une vidéo n'est lisible que par les inscrits), contrôle strict des rôles sur toutes les routes, en-têtes de sécurité, validation des fichiers téléversés.
+
+## 8. Étapes suivantes possibles
+
+Paiement automatique Mobile Money, notifications SMS/e-mail, application mobile (la plateforme est déjà utilisable sur téléphone), forum de questions par leçon, codes promo, formations en direct, multilingue (mooré, dioula…), mode hors-ligne.
+
+## Structure
+
+```
+server.py            serveur + API + base de données
+public/              site web (index.html, app.js, learn.js, dash.js, style.css, logo)
+data/                créé au 1er lancement (base SQLite + fichiers téléversés)
+```
