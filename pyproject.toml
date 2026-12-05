@@ -1,0 +1,11 @@
+[project]
+name = "baobab-academie"
+version = "1.0.0"
+requires-python = ">=3.12, <3.14"
+dependencies = [
+    "fastapi>=0.117.1,<1.0",
+    "psycopg[binary]>=3.2,<4",
+]
+
+[tool.vercel]
+entrypoint = "app:app"

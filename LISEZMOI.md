@@ -29,7 +29,7 @@ Options (variables d'environnement) : `PORT=8000`, `HOST=0.0.0.0`, `BAOBAB_DATA=
 
 Les comptes et formations de démonstration sont désactivés par défaut. Pour les activer lors d'un essai local, lancez
 `BAOBAB_SEED_DEMO=1 python3 server.py` ; les mots de passe aléatoires sont affichés une fois lors de la création de la base.
-Ne les activez pas sur un déploiement public. Pour créer un administrateur sans les données de démonstration, suivez le §6.
+Ne les activez pas sur un déploiement public. Pour créer un administrateur sans les données de démonstration, suivez le §7.
 
 ## 3. Ce que fait la plateforme
 
@@ -45,7 +45,7 @@ Ne les activez pas sur un déploiement public. Pour créer un administrateur san
 
 - **Nom / identité** : *Baobab Académie* — le baobab symbolise le savoir qui s'enracine et grandit. Couleurs du drapeau du Burkina : vert, or (jaune) et rouge.
 - **Commission** : 20 % pour la plateforme, 80 % pour le formateur (réglable dans Paramètres).
-- **Paiement** : **mode test activé par défaut** (inscription payante validée tout de suite, aucun vrai argent) pour que vous puissiez tout essayer. En le désactivant (Paramètres), l'apprenant paie par **Orange Money / Moov Money / Coris Money** vers vos numéros, saisit la référence de la transaction, et l'administrateur **valide** dans « Paiements ». Un paiement automatique (API Orange Money, CinetPay, PayDunya…) pourra être branché ensuite.
+- **Paiement** : **mode test activé par défaut en local** (inscription payante validée tout de suite, aucun vrai argent) pour que vous puissiez tout essayer. Le schéma Supabase de production le désactive. En mode réel, l'apprenant paie par **Orange Money / Moov Money / Coris Money** vers vos numéros, saisit la référence de la transaction, et l'administrateur **valide** dans « Paiements ». Un paiement automatique (API Orange Money, CinetPay, PayDunya…) pourra être branché ensuite.
 - **Domaines** : Informatique, Menuiserie, Couture, Cuisine, Agriculture, Entrepreneuriat, Électricité/Mécanique, Coiffure, Cordonnerie, Langues, Marketing digital, Art & Artisanat (modifiables dans Administration → Catégories).
 - **Certificat** : délivré quand toutes les leçons sont terminées et le quiz (s'il existe) réussi.
 
@@ -57,7 +57,21 @@ Ne les activez pas sur un déploiement public. Pour créer un administrateur san
 4. **Stockage** : les vidéos téléversées sont dans `data/uploads/`. Sur un petit VPS, préférez des vidéos **YouTube (non répertoriées)** ou Vimeo, et gardez les téléversements pour les PDF et petites vidéos. La taille maximale est réglable (Paramètres).
 5. **Sauvegarde** : copiez régulièrement le dossier `data/` (base `baobab.db` + fichiers).
 
-## 6. Créer un administrateur sans les comptes de démonstration
+## 6. Déploiement sur Vercel + Supabase
+
+1. Créez un projet Supabase et exécutez `supabase/schema.sql` dans le SQL Editor. Cela crée le schéma, les catégories de départ et le bucket privé `baobab-media`.
+2. Dans Vercel, importez le dépôt GitHub `Badior739/Baobab-Academie`. Vercel détecte l'application FastAPI dans `app.py`.
+3. Configurez ces variables d'environnement dans les paramètres Vercel (Production et Preview) :
+   - `DATABASE_URL` : chaîne du **transaction pooler** Supabase avec SSL.
+   - `SUPABASE_URL` : URL du projet.
+   - `SUPABASE_SERVICE_ROLE_KEY` : clé secrète du serveur, jamais dans le navigateur.
+   - `SUPABASE_STORAGE_BUCKET=baobab-media`, `BAOBAB_HTTPS=1`, `BAOBAB_SEED_DEMO=0`.
+4. Autorisez le domaine Vercel de l'application dans les paramètres CORS/API de Supabase Storage pour les téléversements directs. Les fichiers sont envoyés avec des URL signées ; le serveur Vercel ne reçoit pas leur contenu.
+5. Déployez. Inscrivez votre compte, puis promouvez-le administrateur avec la requête SQL du §7. Le mode test des paiements est désactivé dans le schéma de production ; configurez vos numéros Mobile Money dans l'administration.
+
+Le dossier local `data/` (base SQLite et téléversements éventuels) est ignoré par Git et **n'est pas transféré** vers Supabase. Si ces données doivent être conservées, exportez-les et migrez-les séparément avant la mise en production.
+
+## 7. Créer un administrateur sans les comptes de démonstration
 
 ```bash
 BAOBAB_SEED_DEMO=0 python3 server.py    # première fois : crée seulement les catégories
@@ -66,20 +80,25 @@ Inscrivez-vous sur le site, puis promouvez votre compte :
 ```bash
 sqlite3 data/baobab.db "UPDATE users SET role='admin', status='actif' WHERE email='vous@exemple.com';"
 ```
-(ou, plus simple : gardez la démo pour la première connexion, créez votre vrai admin dans Administration → Utilisateurs, puis suspendez le compte de démonstration).
+Sur Supabase, exécutez plutôt ceci dans le SQL Editor :
+```sql
+UPDATE users SET role='admin', status='actif' WHERE email='vous@exemple.com';
+```
 
-## 7. Sécurité intégrée
+## 8. Sécurité intégrée
 
 Mots de passe hachés (PBKDF2), sessions par cookie HttpOnly, limitation des tentatives de connexion, protection des contenus (une leçon ou une vidéo n'est lisible que par les inscrits), contrôle strict des rôles sur toutes les routes, en-têtes de sécurité, validation des fichiers téléversés.
 
-## 8. Étapes suivantes possibles
+## 9. Étapes suivantes possibles
 
 Paiement automatique Mobile Money, notifications SMS/e-mail, application mobile (la plateforme est déjà utilisable sur téléphone), forum de questions par leçon, codes promo, formations en direct, multilingue (mooré, dioula…), mode hors-ligne.
 
 ## Structure
 
 ```
-server.py            serveur + API + base de données
+server.py            serveur local + API
+app.py               adaptateur FastAPI pour Vercel
+supabase/schema.sql  schéma PostgreSQL et bucket Storage
 public/              site web (index.html, app.js, learn.js, dash.js, style.css, logo)
-data/                créé au 1er lancement (base SQLite + fichiers téléversés)
+data/                données locales SQLite (ignorées par Git)
 ```

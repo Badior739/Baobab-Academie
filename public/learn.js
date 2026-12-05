@@ -2,18 +2,29 @@
 /* Espace apprenant : mes formations, lecteur de cours, quiz, certificat, profil */
 
 function uploadFile(file, kind, onProgress) {
-  return new Promise((resolve, reject) => {
+  const query = `kind=${kind}&name=${encodeURIComponent(file.name)}`;
+  const send = (url, method, body, headers, progress, json = true) => new Promise((resolve, reject) => {
     const x = new XMLHttpRequest();
-    x.open('POST', `/api/upload?kind=${kind}&name=${encodeURIComponent(file.name)}`);
-    x.setRequestHeader('X-Requested-With', 'baobab');
-    x.upload.onprogress = e => { if (e.lengthComputable && onProgress) onProgress(Math.round(100 * e.loaded / e.total)); };
+    x.open(method, url);
+    Object.entries(headers || {}).forEach(([name, value]) => x.setRequestHeader(name, value));
+    x.upload.onprogress = e => { if (e.lengthComputable && progress) progress(Math.round(100 * e.loaded / e.total)); };
     x.onload = () => {
-      let d = {}; try { d = JSON.parse(x.responseText); } catch (e) { /* */ }
-      x.status === 200 ? resolve(d) : reject(new Error(d.error || 'Échec du téléversement'));
+      let data = {};
+      if (json) { try { data = JSON.parse(x.responseText); } catch (e) { /* */ } }
+      x.status >= 200 && x.status < 300 ? resolve(data) : reject(new Error(data.error || 'Échec du téléversement'));
     };
     x.onerror = () => reject(new Error('Connexion perdue pendant l\'envoi'));
-    x.send(file);
+    x.send(body);
   });
+  return send(`/api/upload?${query}&size=${file.size}`, 'POST', null, { 'X-Requested-With': 'baobab' })
+    .then(async init => {
+      if (!init.directUpload) {
+        return send(`/api/upload?${query}`, 'POST', file, { 'X-Requested-With': 'baobab' }, onProgress);
+      }
+      await send(init.uploadUrl, 'PUT', file, { 'Content-Type': file.type || 'application/octet-stream' }, onProgress, false);
+      return send(`/api/upload?${query}&complete=${encodeURIComponent(init.filename)}`, 'POST', null,
+        { 'X-Requested-With': 'baobab' });
+    });
 }
 
 /* ---------- mes formations ---------- */

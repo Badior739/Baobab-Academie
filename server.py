@@ -6,7 +6,7 @@ Serveur 100 % bibliothèque standard Python (aucune installation requise) + SQLi
 
 Lancer :  python3 server.py        (puis ouvrir http://localhost:8000)
 """
-import os, sys, json, re, sqlite3, secrets, hashlib, hmac, time, mimetypes, threading, datetime, urllib.parse
+import os, sys, json, re, sqlite3, secrets, hashlib, hmac, time, mimetypes, threading, datetime, urllib.parse, urllib.request, urllib.error
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from http.cookies import SimpleCookie
 
@@ -20,7 +20,8 @@ HOST = os.environ.get("HOST", "0.0.0.0")
 SECURE_COOKIE = os.environ.get("BAOBAB_HTTPS", "0") == "1"
 SESSION_DAYS = 30
 
-os.makedirs(UPLOADS, exist_ok=True)
+if not os.environ.get("SUPABASE_URL") and not os.environ.get("VERCEL"):
+    os.makedirs(UPLOADS, exist_ok=True)
 
 # ---------------------------------------------------------------- base de données
 SCHEMA = """
@@ -73,6 +74,9 @@ CREATE TABLE IF NOT EXISTS payouts(
 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE IF NOT EXISTS media(
   filename TEXT PRIMARY KEY, user_id INTEGER, original TEXT, size INTEGER, created_at TEXT);
+CREATE TABLE IF NOT EXISTS media_uploads(
+  filename TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  original TEXT NOT NULL, size INTEGER NOT NULL, expires INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS i_sections ON sections(course_id);
 CREATE INDEX IF NOT EXISTS i_lessons ON lessons(section_id);
 CREATE INDEX IF NOT EXISTS i_enr_user ON enrollments(user_id);
@@ -100,28 +104,50 @@ _local = threading.local()
 def db():
     c = getattr(_local, "conn", None)
     if c is None:
-        c = sqlite3.connect(DB_PATH, timeout=30)
-        c.row_factory = sqlite3.Row
-        c.execute("PRAGMA foreign_keys=ON")
-        c.execute("PRAGMA journal_mode=WAL")
+        if os.environ.get("DATABASE_URL"):
+            import psycopg
+            from psycopg.rows import dict_row
+            c = psycopg.connect(os.environ["DATABASE_URL"], row_factory=dict_row, connect_timeout=10)
+        else:
+            c = sqlite3.connect(DB_PATH, timeout=30)
+            c.row_factory = sqlite3.Row
+            c.execute("PRAGMA foreign_keys=ON")
+            c.execute("PRAGMA journal_mode=WAL")
         _local.conn = c
     return c
 
 
+def close_db():
+    c = getattr(_local, "conn", None)
+    if c is not None:
+        c.close()
+        del _local.conn
+
+
+def _sql(sql):
+    return sql.replace("?", "%s") if os.environ.get("DATABASE_URL") else sql
+
+
 def q(sql, args=()):
-    return [dict(r) for r in db().execute(sql, args).fetchall()]
+    return [dict(r) for r in db().execute(_sql(sql), args).fetchall()]
 
 
 def q1(sql, args=()):
-    r = db().execute(sql, args).fetchone()
+    r = db().execute(_sql(sql), args).fetchone()
     return dict(r) if r else None
 
 
 def ex(sql, args=()):
     c = db()
-    cur = c.execute(sql, args)
+    postgres = bool(os.environ.get("DATABASE_URL"))
+    if postgres:
+        match = re.match(r"\s*INSERT\s+INTO\s+([a-z_]+)", sql, re.I)
+        if match and match.group(1).lower() in {"users", "categories", "courses", "sections", "lessons", "enrollments", "quiz_attempts", "payouts"} and "RETURNING" not in sql.upper():
+            sql += " RETURNING id"
+    cur = c.execute(_sql(sql), args)
+    row = cur.fetchone() if postgres and "RETURNING id" in sql.upper() else None
     c.commit()
-    return cur.lastrowid
+    return row["id"] if row else (None if postgres else cur.lastrowid)
 
 
 def now():
@@ -575,7 +601,7 @@ def api_complete(ctx, lid):
     if not has_access(ctx.user, c):
         bad("Accès refusé", 403)
     if ctx.body.get("done", True):
-        ex("INSERT OR IGNORE INTO progress(user_id,lesson_id) VALUES(?,?)", (ctx.user["id"], l["id"]))
+        ex("INSERT INTO progress(user_id,lesson_id) VALUES(?,?) ON CONFLICT DO NOTHING", (ctx.user["id"], l["id"]))
     else:
         ex("DELETE FROM progress WHERE user_id=? AND lesson_id=?", (ctx.user["id"], l["id"]))
     return {"progress": user_progress(ctx.user["id"], c["id"]), "cert": certificate_state(ctx.user["id"], c["id"])}
@@ -872,6 +898,47 @@ EXT = {"image": {"jpg", "jpeg", "png", "webp", "gif"}, "video": {"mp4", "webm", 
        "document": {"pdf", "doc", "docx", "ppt", "pptx", "xls", "xlsx", "zip", "txt"}}
 
 
+def storage_api(path, method="POST", payload=None):
+    base = os.environ["SUPABASE_URL"].rstrip("/")
+    key = os.environ["SUPABASE_SERVICE_ROLE_KEY"]
+    body = json.dumps(payload).encode() if payload is not None else None
+    headers = {"apikey": key, "Authorization": "Bearer " + key}
+    if body is not None:
+        headers["Content-Type"] = "application/json"
+    req = urllib.request.Request(base + "/storage/v1/" + path.lstrip("/"), data=body, headers=headers, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=30) as response:
+            data = response.read()
+        return json.loads(data) if data else {}
+    except urllib.error.HTTPError as error:
+        raise RuntimeError(f"Supabase Storage returned HTTP {error.code}") from error
+
+
+def signed_storage_url(path):
+    result = storage_api(path, payload={"expiresIn": 3600})
+    signed = result.get("signedURL")
+    if not signed:
+        raise RuntimeError("Supabase Storage did not return a signed URL")
+    base = os.environ["SUPABASE_URL"].rstrip("/")
+    if signed.startswith("/storage/v1/"):
+        return base + signed
+    if signed.startswith("/"):
+        return base + "/storage/v1" + signed
+    return base + "/storage/v1/" + signed.lstrip("/")
+
+
+def storage_object_size(bucket, filename):
+    rows = storage_api("object/list/" + bucket, payload={"prefix": filename, "limit": 1})
+    for row in rows:
+        if row.get("name") == filename:
+            metadata = row.get("metadata") or {}
+            try:
+                return int(metadata["size"])
+            except (KeyError, TypeError, ValueError):
+                break
+    raise RuntimeError("Supabase Storage did not return the uploaded file size")
+
+
 @route("POST", "/api/upload", ("formateur", "admin"))
 def api_upload(ctx):
     kind = ctx.query.get("kind", "document")
@@ -882,6 +949,47 @@ def api_upload(ctx):
     if ext not in EXT[kind]:
         bad("Format non accepté (" + ", ".join(sorted(EXT[kind])) + ")")
     limit = (8 if kind == "image" else int(setting("max_video_mb") or 500)) * 1024 * 1024
+    if os.environ.get("SUPABASE_URL") and os.environ.get("SUPABASE_SERVICE_ROLE_KEY"):
+        limit = min(limit, 500 * 1024 * 1024)
+        if ctx.query.get("complete"):
+            fname = ctx.query["complete"]
+            pending = q1("SELECT * FROM media_uploads WHERE filename=? AND user_id=? AND expires>?",
+                         (fname, ctx.user["id"], int(time.time())))
+            if not pending or pending["size"] > limit:
+                bad("Téléversement expiré ou introuvable", 404)
+            bucket = urllib.parse.quote(os.environ.get("SUPABASE_STORAGE_BUCKET", "baobab-media"), safe="")
+            actual_size = storage_object_size(bucket, fname)
+            if actual_size != pending["size"] or actual_size > limit:
+                storage_api("object/" + bucket + "/" + urllib.parse.quote(fname, safe=""), method="DELETE")
+                ex("DELETE FROM media_uploads WHERE filename=? AND user_id=?", (fname, ctx.user["id"]))
+                bad("La taille du fichier téléversé ne correspond pas", 400)
+            ex("INSERT INTO media(filename,user_id,original,size,created_at) VALUES(?,?,?,?,?)",
+               (fname, ctx.user["id"], pending["original"], pending["size"], now()))
+            ex("DELETE FROM media_uploads WHERE filename=? AND user_id=?", (fname, ctx.user["id"]))
+            return {"url": "/media/" + fname, "name": pending["original"], "size": pending["size"]}
+        try:
+            length = int(ctx.query.get("size", "0"))
+        except ValueError:
+            bad("Taille de fichier invalide")
+        if length <= 0 or length > limit:
+            bad(f"Fichier vide ou trop volumineux (maximum {limit // 1048576} Mo)")
+        prefix = "pub_" if kind == "image" else "lec_"
+        fname = prefix + secrets.token_hex(10) + "." + ext
+        expires = int(time.time()) + 900
+        ex("INSERT INTO media_uploads(filename,user_id,original,size,expires) VALUES(?,?,?,?,?)",
+           (fname, ctx.user["id"], orig, length, expires))
+        bucket = urllib.parse.quote(os.environ.get("SUPABASE_STORAGE_BUCKET", "baobab-media"), safe="")
+        path = f"object/upload/sign/{bucket}/{urllib.parse.quote(fname, safe='')}"
+        result = storage_api(path, payload={})
+        token = result.get("token")
+        if not token:
+            raise RuntimeError("Supabase Storage did not return an upload token")
+        upload_url = (os.environ["SUPABASE_URL"].rstrip("/") + "/storage/v1/" + path
+                      + "?token=" + urllib.parse.quote(token, safe=""))
+        return {"directUpload": True, "uploadUrl": upload_url, "filename": fname,
+                "url": "/media/" + fname, "name": orig, "size": length}
+    if ctx.query.get("size"):
+        return {"directUpload": False}
     length = int(ctx.h.headers.get("Content-Length") or 0)
     if length <= 0:
         bad("Fichier vide")
@@ -930,8 +1038,9 @@ def media_allowed(user, fname):
 def api_a_stats(ctx):
     e = earnings()
     days = []
+    cutoff = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=13)).strftime("%Y-%m-%d")
     for r in q("SELECT substr(created_at,1,10) d, COUNT(*) n, COALESCE(SUM(amount),0) a FROM enrollments "
-               "WHERE status='valide' AND created_at>=date('now','-13 days') GROUP BY d ORDER BY d"):
+               "WHERE status='valide' AND created_at>=? GROUP BY d ORDER BY d", (cutoff,)):
         days.append(r)
     return {"users": {r["role"]: r["n"] for r in q("SELECT role,COUNT(*) n FROM users GROUP BY role")},
             "courses": {r["status"]: r["n"] for r in q("SELECT status,COUNT(*) n FROM courses GROUP BY status")},
@@ -1166,7 +1275,7 @@ def seed():
     for i, (n, ic) in enumerate(CATEGORIES, 1):
         ex("INSERT INTO categories(name,icon,position) VALUES(?,?,?)", (n, ic, i))
     for k, v in DEFAULT_SETTINGS.items():
-        ex("INSERT OR IGNORE INTO settings(key,value) VALUES(?,?)", (k, v))
+        ex("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT DO NOTHING", (k, v))
     if os.environ.get("BAOBAB_SEED_DEMO", "0") != "1":
         return
     accounts = [("Administrateur Baobab", "admin@baobab.bf", secrets.token_urlsafe(18), "admin", "actif", ""),
@@ -1358,6 +1467,16 @@ class Handler(BaseHTTPRequestHandler):
     def handle_media(self, name):
         if not re.match(r"^(pub|lec)_[0-9a-f]{20}\.[a-z0-9]{2,5}$", name):
             return self.send_json(404, {"error": "Fichier introuvable"})
+        if os.environ.get("SUPABASE_URL") and os.environ.get("SUPABASE_SERVICE_ROLE_KEY"):
+            if not media_allowed(self.current_user(), name):
+                return self.send_json(403, {"error": "Accès réservé aux inscrits"})
+            bucket = urllib.parse.quote(os.environ.get("SUPABASE_STORAGE_BUCKET", "baobab-media"), safe="")
+            url = signed_storage_url("object/sign/" + bucket + "/" + urllib.parse.quote(name, safe=""))
+            self.send_response(302)
+            self.send_header("Location", url)
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            return
         fpath = os.path.join(UPLOADS, name)
         if not os.path.isfile(fpath):
             return self.send_json(404, {"error": "Fichier introuvable"})

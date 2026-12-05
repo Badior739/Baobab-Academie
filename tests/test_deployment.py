@@ -1,0 +1,84 @@
+import os
+import re
+import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import server
+
+
+class SupabaseUploadTests(unittest.TestCase):
+    def setUp(self):
+        self.env = patch.dict(os.environ, {
+            "SUPABASE_URL": "https://project.supabase.co",
+            "SUPABASE_SERVICE_ROLE_KEY": "test-key",
+            "SUPABASE_STORAGE_BUCKET": "baobab-media",
+        })
+        self.env.start()
+        self.addCleanup(self.env.stop)
+
+    def context(self, query):
+        return SimpleNamespace(query=query, user={"id": 17})
+
+    def test_upload_initialization_returns_signed_url_and_reserves_name(self):
+        query = {"kind": "video", "name": "cours.mp4", "size": "4096"}
+        with patch.object(server, "setting", return_value="500"), \
+             patch.object(server, "ex") as execute, \
+             patch.object(server, "storage_api", return_value={"token": "upload-token"}) as storage:
+            result = server.api_upload(self.context(query))
+
+        self.assertTrue(result["directUpload"])
+        self.assertTrue(re.fullmatch(r"lec_[0-9a-f]{20}\.mp4", result["filename"]))
+        self.assertIn("/storage/v1/object/upload/sign/baobab-media/", result["uploadUrl"])
+        self.assertIn("token=upload-token", result["uploadUrl"])
+        execute.assert_called_once()
+        storage.assert_called_once()
+
+    def test_upload_completion_checks_owner_reservation(self):
+        fname = "lec_" + "a" * 20 + ".pdf"
+        pending = {"original": "cours.pdf", "size": 20}
+        with patch.object(server, "setting", return_value="500"), \
+             patch.object(server, "q1", return_value=pending) as query, \
+             patch.object(server, "ex") as execute, \
+             patch.object(server, "storage_object_size", return_value=20):
+            result = server.api_upload(self.context({
+                "kind": "document", "name": "cours.pdf", "complete": fname,
+            }))
+
+        self.assertEqual(result["url"], "/media/" + fname)
+        self.assertEqual(query.call_args.args[1][1], 17)
+        self.assertEqual(execute.call_count, 2)
+
+    def test_upload_completion_rejects_size_mismatch(self):
+        fname = "lec_" + "a" * 20 + ".pdf"
+        pending = {"original": "cours.pdf", "size": 20}
+        with patch.object(server, "setting", return_value="500"), \
+             patch.object(server, "q1", return_value=pending), \
+             patch.object(server, "ex") as execute, \
+             patch.object(server, "storage_object_size", return_value=21), \
+             patch.object(server, "storage_api") as storage:
+            with self.assertRaises(server.ApiError) as error:
+                server.api_upload(self.context({
+                    "kind": "document", "name": "cours.pdf", "complete": fname,
+                }))
+        self.assertEqual(error.exception.status, 400)
+        self.assertEqual(execute.call_count, 1)
+        storage.assert_called_once()
+
+    def test_upload_completion_rejects_missing_reservation(self):
+        with patch.object(server, "setting", return_value="500"), \
+             patch.object(server, "q1", return_value=None):
+            with self.assertRaises(server.ApiError) as error:
+                server.api_upload(self.context({
+                    "kind": "document", "name": "cours.pdf",
+                    "complete": "lec_" + "a" * 20 + ".pdf",
+                }))
+        self.assertEqual(error.exception.status, 404)
+
+    def test_sql_placeholders_are_adapted_for_postgres(self):
+        with patch.dict(os.environ, {"DATABASE_URL": "postgresql://example"}):
+            self.assertEqual(server._sql("SELECT * FROM users WHERE id=?"), "SELECT * FROM users WHERE id=%s")
+
+
+if __name__ == "__main__":
+    unittest.main()
