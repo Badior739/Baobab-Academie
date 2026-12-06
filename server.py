@@ -107,7 +107,7 @@ def db():
         if os.environ.get("DATABASE_URL"):
             import psycopg
             from psycopg.rows import dict_row
-            c = psycopg.connect(os.environ["DATABASE_URL"], row_factory=dict_row, connect_timeout=10)
+            c = psycopg.connect(postgres_dsn(), row_factory=dict_row, connect_timeout=10)
         else:
             c = sqlite3.connect(DB_PATH, timeout=30)
             c.row_factory = sqlite3.Row
@@ -122,6 +122,16 @@ def close_db():
     if c is not None:
         c.close()
         del _local.conn
+
+
+def postgres_dsn():
+    dsn = os.environ["DATABASE_URL"]
+    parts = urllib.parse.urlsplit(dsn)
+    if not parts.query:
+        return dsn
+    query = [(key, value) for key, value in urllib.parse.parse_qsl(parts.query, keep_blank_values=True)
+             if key.lower() != "pgbouncer"]
+    return urllib.parse.urlunsplit(parts._replace(query=urllib.parse.urlencode(query)))
 
 
 def _sql(sql):

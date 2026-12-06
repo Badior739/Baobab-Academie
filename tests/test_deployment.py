@@ -79,6 +79,11 @@ class SupabaseUploadTests(unittest.TestCase):
         with patch.dict(os.environ, {"DATABASE_URL": "postgresql://example"}):
             self.assertEqual(server._sql("SELECT * FROM users WHERE id=?"), "SELECT * FROM users WHERE id=%s")
 
+    def test_postgres_dsn_drops_supabase_pgbouncer_parameter(self):
+        dsn = "postgresql://user:pass@pooler.example:6543/postgres?sslmode=require&pgbouncer=true"
+        with patch.dict(os.environ, {"DATABASE_URL": dsn}):
+            self.assertEqual(server.postgres_dsn(), "postgresql://user:pass@pooler.example:6543/postgres?sslmode=require")
+
 
 if __name__ == "__main__":
     unittest.main()
