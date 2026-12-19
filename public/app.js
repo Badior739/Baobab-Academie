@@ -358,7 +358,7 @@ on(/^\/catalogue$/, async (_, qy) => {
     const p = new URLSearchParams(); Object.entries(f).forEach(([k, v]) => v && p.set(k, v));
     history.replaceState(null, '', '#/catalogue' + (p.toString() ? '?' + p : ''));
     const { courses } = await api('/courses?' + p);
-    $('#cnt').textContent = courses.length ? plural(courses.length, 'formation trouvée', 'formations trouvées') : '';
+    const cnt = $('#cnt'); if (cnt) cnt.textContent = courses.length ? plural(courses.length, 'formation trouvée', 'formations trouvées') : '';
     $('#res').innerHTML = courses.length ? `<div class="courses">${courses.map(courseCard).join('')}</div>` : emptyBox('search', 'Aucune formation ne correspond', 'Essayez un autre domaine ou retirez un filtre.', '<a class="btn mt" href="#/catalogue">Réinitialiser</a>');
     fxInit($('#res'), true);
   };
