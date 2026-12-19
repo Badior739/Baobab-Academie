@@ -1,6 +1,6 @@
 # Exemple Caddy : HTTPS automatique devant la plateforme.
-# Remplacez par votre nom de domaine, puis : sudo caddy run --config Caddyfile
-formation.mon-domaine.bf {
+# Le DNS du sous-domaine doit pointer vers le VPS avant l'activation HTTPS.
+baobab.mindgraphix.com {
     request_body {
         max_size 600MB
     }

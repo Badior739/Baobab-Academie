@@ -31,11 +31,20 @@ class VercelRequestHandler(server.Handler):
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 
 
+def missing_configuration(path):
+    missing = []
+    if path.startswith("/api/") and not os.environ.get("DATABASE_URL"):
+        missing.append("DATABASE_URL")
+    if path == "/api/upload" or path.startswith("/media/"):
+        missing.extend(name for name in ("SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY")
+                       if not os.environ.get(name))
+    return missing
+
+
 @app.api_route("/", methods=["GET", "HEAD", "POST", "PUT", "DELETE"])
 @app.api_route("/{path:path}", methods=["GET", "HEAD", "POST", "PUT", "DELETE"])
 async def dispatch(request: Request):
-    missing = [name for name in ("DATABASE_URL", "SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY")
-               if not os.environ.get(name)]
+    missing = missing_configuration(request.url.path)
     if missing:
         return Response(
             content=b"Deployment configuration is incomplete.",

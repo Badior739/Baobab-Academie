@@ -3,7 +3,25 @@
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const S = { user: null, cfg: null };
+const STATIC_CATEGORIES = [
+  { id: 1, name: 'Informatique & Numérique', icon: 'laptop', courses: 0 },
+  { id: 2, name: 'Menuiserie & Bois', icon: 'square', courses: 0 },
+  { id: 3, name: 'Couture & Mode', icon: 'scissors', courses: 0 },
+  { id: 4, name: 'Cuisine & Restauration', icon: 'utensils', courses: 0 },
+  { id: 5, name: 'Agriculture & Élevage', icon: 'sprout', courses: 0 },
+  { id: 6, name: 'Entrepreneuriat & Gestion', icon: 'trend', courses: 0 },
+  { id: 7, name: 'Électricité & Mécanique', icon: 'wrench', courses: 0 },
+  { id: 8, name: 'Coiffure & Beauté', icon: 'sparkle', courses: 0 },
+  { id: 9, name: 'Cordonnerie & Maroquinerie', icon: 'shoe', courses: 0 },
+  { id: 10, name: 'Langues & Communication', icon: 'chat', courses: 0 },
+  { id: 11, name: 'Marketing digital', icon: 'megaphone', courses: 0 },
+  { id: 12, name: 'Art & Artisanat', icon: 'palette', courses: 0 }
+];
+const STATIC_CONFIG = {
+  settings: { platform_name: 'Baobab Académie', commission_pct: '20', mode_test: '0', contact_email: '', contact_phone: '' },
+  categories: STATIC_CATEGORIES
+};
+const S = { user: null, cfg: null, dataStatus: 'loading' };
 const ROUTES = [];
 const on = (re, fn) => ROUTES.push([re, fn]);
 
@@ -258,8 +276,20 @@ function bindProcess() {
 }
 
 on(/^\/$/, async () => {
-  const [{ courses }, home] = await Promise.all([api('/courses?sort=populaires&limit=12'), api('/home')]);
-  const cats = S.cfg.categories, st = home.stats;
+  let courses = [];
+  let home = { stats: { courses: 0, learners: 0, lessons: 0, certificates: 0 }, reviews: [] };
+  let cats = S.dataStatus === 'ready' ? S.cfg.categories : STATIC_CATEGORIES;
+  if (S.dataStatus === 'ready') {
+    try {
+      const [courseData, homeData] = await Promise.all([api('/courses?sort=populaires&limit=12'), api('/home')]);
+      courses = courseData.courses;
+      home = homeData;
+    } catch (e) {
+      S.dataStatus = 'offline';
+      cats = STATIC_CATEGORIES;
+    }
+  }
+  const st = home.stats;
   const pal = [0, 3, 2, 4, 1, 3, 0, 2];
   const heroCards = courses.slice(0, 3);
   while (heroCards.length < 3) { const c = cats[heroCards.length % Math.max(1, cats.length)] || { name: 'Formation', id: 0, icon: 'layers' }; heroCards.push({ id: 0, title: 'Des formations en ' + shortCat(c.name).toLowerCase(), category_name: c.name, category_id: c.id, icon: c.icon, price: 0, level: 'tous', cover_color: heroCards.length * 2, lessons_count: 0, duration: 0 }); }
@@ -268,6 +298,7 @@ on(/^\/$/, async () => {
   const withCourses = cats.filter(c => c.courses > 0);
   const tiles = cats.slice(0, 8).map((c, i) => `<a class="tile ${i === 0 || i === 5 ? 'w2' : ''}" href="#/catalogue?category=${c.id}" data-r data-rd="${i * 50}"><i class="tp" style="${patBG(PAT_BY_ICON[catIcon(c)] || 'diamond', pal[i % 8], 64)}"></i><span class="ic">${ico(catIcon(c), 24)}</span><span class="go">${ico('arrow-ur', 16)}</span><b>${esc(c.name)}</b><span class="cnt">${plural(c.courses, 'formation', 'formations')}</span></a>`).join('');
   view(`
+  ${S.dataStatus !== 'ready' ? `<div class="wrap"><div class="warn" role="status">${S.dataStatus === 'loading' ? 'Chargement des données… L’accueil reste accessible.' : 'La base de données est indisponible. L’accueil s’affiche sans données.'}</div></div>` : ''}
   <section class="hero" id="hero"><div class="wrap">
     <div>
       <h1>${splitWords('Apprenez un vrai métier, depuis votre téléphone.')}</h1>
@@ -509,13 +540,19 @@ on(/^\/verifier(?:\/([\w-]+))?$/, async ([code]) => {
 
 /* ================================================================ DÉMARRAGE */
 async function boot() {
-  try {
-    const [cfg, me] = await Promise.all([api('/config'), api('/me')]);
-    S.cfg = cfg; S.user = me.user;
-  } catch (e) { $('#app').innerHTML = `<div class="empty"><p>${esc(e.message)}</p></div>`; return; }
+  S.cfg = STATIC_CONFIG;
+  S.user = null;
   document.title = S.cfg.settings.platform_name + ' | Apprenez un métier, depuis votre téléphone';
   initSmooth(); renderNav(); renderFoot();
   addEventListener('hashchange', route);
+  route();
+  try {
+    const [cfg, me] = await Promise.all([api('/config'), api('/me')]);
+    S.cfg = cfg; S.user = me.user; S.dataStatus = 'ready';
+  } catch (e) {
+    S.dataStatus = 'offline';
+  }
+  renderNav(); renderFoot();
   route();
 }
 addEventListener('DOMContentLoaded', () => setTimeout(boot, 0));

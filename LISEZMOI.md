@@ -57,19 +57,18 @@ Ne les activez pas sur un déploiement public. Pour créer un administrateur san
 4. **Stockage** : les vidéos téléversées sont dans `data/uploads/`. Sur un petit VPS, préférez des vidéos **YouTube (non répertoriées)** ou Vimeo, et gardez les téléversements pour les PDF et petites vidéos. La taille maximale est réglable (Paramètres).
 5. **Sauvegarde** : copiez régulièrement le dossier `data/` (base `baobab.db` + fichiers).
 
-## 6. Déploiement sur Vercel + Supabase
+## 6. Déploiement sur Vercel + Aiven + Supabase Storage
 
-1. Créez un projet Supabase et exécutez `supabase/schema.sql` dans le SQL Editor. Cela crée le schéma, les catégories de départ et le bucket privé `baobab-media`.
-2. Dans Vercel, importez le dépôt GitHub `Badior739/Baobab-Academie`. Vercel détecte l'application FastAPI dans `app.py`.
-3. Configurez ces variables d'environnement dans les paramètres Vercel (Production et Preview) :
-   - `DATABASE_URL` : chaîne du **transaction pooler** Supabase avec SSL.
-   - `SUPABASE_URL` : URL du projet.
-   - `SUPABASE_SERVICE_ROLE_KEY` : clé secrète du serveur, jamais dans le navigateur.
-   - `SUPABASE_STORAGE_BUCKET=baobab-media`, `BAOBAB_HTTPS=1`, `BAOBAB_SEED_DEMO=0`.
-4. Autorisez le domaine Vercel de l'application dans les paramètres CORS/API de Supabase Storage pour les téléversements directs. Les fichiers sont envoyés avec des URL signées ; le serveur Vercel ne reçoit pas leur contenu.
-5. Déployez. Inscrivez votre compte, puis promouvez-le administrateur avec la requête SQL du §7. Le mode test des paiements est désactivé dans le schéma de production ; configurez vos numéros Mobile Money dans l'administration.
+1. Créez un service PostgreSQL sur Aiven et copiez son URI de connexion avec SSL.
+2. Connectez-vous à la base Aiven et exécutez, dans l’ordre, `aiven/01-tables.sql`, `aiven/02-tables-and-indexes.sql` puis `aiven/03-default-data.sql`. Chaque fichier contient au plus 10 lignes pour respecter la limite de l’éditeur Aiven. Ensemble, ils créent les tables, les catégories et les paramètres de départ ; ils ne créent pas de stockage de fichiers.
+3. Dans Vercel, importez le dépôt GitHub `Badior739/Baobab-Academie`. Vercel détecte l'application FastAPI dans `app.py`.
+4. Dans les variables d'environnement Vercel (Production et Preview), remplacez **uniquement `DATABASE_URL`** par l'URI PostgreSQL Aiven. Conservez `SUPABASE_URL` et `SUPABASE_SERVICE_ROLE_KEY` de votre projet Supabase : ils servent toujours aux téléversements et aux URL signées des fichiers. Gardez aussi `SUPABASE_STORAGE_BUCKET=baobab-media`, `BAOBAB_HTTPS=1` et `BAOBAB_SEED_DEMO=0`.
+5. Autorisez le domaine Vercel de l'application dans les paramètres CORS/API de Supabase Storage pour les téléversements directs. Les fichiers sont envoyés avec des URL signées ; le serveur Vercel ne reçoit pas leur contenu.
+6. Déployez. Inscrivez votre compte, puis promouvez-le administrateur avec la requête SQL du §7, exécutée sur Aiven. Le mode test des paiements est désactivé dans le schéma de production ; configurez vos numéros Mobile Money dans l'administration.
 
-Le dossier local `data/` (base SQLite et téléversements éventuels) est ignoré par Git et **n'est pas transféré** vers Supabase. Si ces données doivent être conservées, exportez-les et migrez-les séparément avant la mise en production.
+`supabase/schema.sql` est destiné à Supabase et ne doit pas être exécuté sur Aiven : il référence notamment `storage.buckets` et active les politiques RLS propres à Supabase. Utilisez les trois fichiers `aiven/` sur Aiven. La création du schéma ne copie pas les données déjà présentes dans Supabase ; leur transfert doit être effectué séparément si vous souhaitez conserver les comptes, cours et inscriptions.
+
+Le dossier local `data/` (base SQLite et téléversements éventuels) est ignoré par Git et **n'est pas transféré** vers Aiven ou Supabase. Les fichiers continueront à être stockés dans Supabase Storage.
 
 ## 7. Créer un administrateur sans les comptes de démonstration
 
@@ -80,7 +79,7 @@ Inscrivez-vous sur le site, puis promouvez votre compte :
 ```bash
 sqlite3 data/baobab.db "UPDATE users SET role='admin', status='actif' WHERE email='vous@exemple.com';"
 ```
-Sur Supabase, exécutez plutôt ceci dans le SQL Editor :
+Sur Aiven, exécutez plutôt ceci dans votre client SQL :
 ```sql
 UPDATE users SET role='admin', status='actif' WHERE email='vous@exemple.com';
 ```

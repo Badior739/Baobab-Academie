@@ -1,0 +1,10 @@
+CREATE TABLE IF NOT EXISTS quiz_attempts (id BIGSERIAL PRIMARY KEY, user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE, course_id BIGINT NOT NULL REFERENCES courses(id) ON DELETE CASCADE, score INTEGER NOT NULL, created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS certificates (code TEXT PRIMARY KEY, user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE, course_id BIGINT NOT NULL REFERENCES courses(id) ON DELETE CASCADE, created_at TEXT NOT NULL, UNIQUE(user_id, course_id));
+CREATE TABLE IF NOT EXISTS payouts (id BIGSERIAL PRIMARY KEY, instructor_id BIGINT NOT NULL REFERENCES users(id), amount INTEGER NOT NULL, note TEXT DEFAULT '', created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS media (filename TEXT PRIMARY KEY, user_id BIGINT REFERENCES users(id), original TEXT, size BIGINT, created_at TEXT);
+CREATE TABLE IF NOT EXISTS media_uploads (filename TEXT PRIMARY KEY, user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE, original TEXT NOT NULL, size BIGINT NOT NULL, expires BIGINT NOT NULL);
+CREATE INDEX IF NOT EXISTS i_sections ON sections(course_id);
+CREATE INDEX IF NOT EXISTS i_lessons ON lessons(section_id);
+CREATE INDEX IF NOT EXISTS i_enr_user ON enrollments(user_id);
+CREATE INDEX IF NOT EXISTS i_enr_course ON enrollments(course_id);

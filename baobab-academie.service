@@ -8,10 +8,13 @@ After=network.target
 [Service]
 User=baobab
 WorkingDirectory=/opt/baobab-academie
+EnvironmentFile=/etc/baobab-academie.env
 Environment=PORT=8000
 Environment=HOST=127.0.0.1
 Environment=BAOBAB_HTTPS=1
-ExecStart=/usr/bin/python3 /opt/baobab-academie/server.py
+StateDirectory=baobab-academie
+Environment=BAOBAB_DATA=/var/lib/baobab-academie
+ExecStart=/opt/baobab-academie/.venv/bin/python /opt/baobab-academie/server.py
 Restart=always
 
 [Install]

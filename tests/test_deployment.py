@@ -1,9 +1,11 @@
 import os
 import re
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from app import missing_configuration
 import server
 
 
@@ -83,6 +85,50 @@ class SupabaseUploadTests(unittest.TestCase):
         dsn = "postgresql://user:pass@pooler.example:6543/postgres?sslmode=require&pgbouncer=true"
         with patch.dict(os.environ, {"DATABASE_URL": dsn}):
             self.assertEqual(server.postgres_dsn(), "postgresql://user:pass@pooler.example:6543/postgres?sslmode=require")
+
+    def test_aiven_schema_omits_supabase_only_features(self):
+        schema_dir = Path(__file__).parents[1] / "aiven"
+        scripts = [
+            schema_dir / "01-tables.sql",
+            schema_dir / "02-tables-and-indexes.sql",
+            schema_dir / "03-default-data.sql",
+        ]
+        schema = "\n".join(path.read_text(encoding="utf-8") for path in scripts)
+
+        self.assertIn("CREATE TABLE IF NOT EXISTS users", schema)
+        self.assertIn("CREATE TABLE IF NOT EXISTS media_uploads", schema)
+        self.assertNotIn("storage.buckets", schema)
+        self.assertNotIn("ENABLE ROW LEVEL SECURITY", schema)
+        self.assertTrue(all(len(path.read_text(encoding="utf-8").splitlines()) <= 10 for path in scripts))
+
+    def test_static_paths_do_not_require_database_configuration(self):
+        with patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(missing_configuration("/"), [])
+            self.assertEqual(missing_configuration("/app.js"), [])
+            self.assertEqual(
+                missing_configuration("/api/config"),
+                ["DATABASE_URL"],
+            )
+
+    def test_auth_routes_do_not_require_supabase_storage_configuration(self):
+        with patch.dict(os.environ, {"DATABASE_URL": "postgresql://example"}, clear=True):
+            self.assertEqual(missing_configuration("/api/auth/login"), [])
+            self.assertEqual(missing_configuration("/api/me"), [])
+
+    def test_upload_and_media_routes_require_supabase_configuration(self):
+        with patch.dict(os.environ, {"DATABASE_URL": "postgresql://example"}, clear=True):
+            storage = ["SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY"]
+            self.assertEqual(missing_configuration("/api/upload"), storage)
+            self.assertEqual(missing_configuration("/media/lec_abc.pdf"), storage)
+
+    def test_postgres_server_startup_does_not_run_sqlite_schema(self):
+        with patch.dict(os.environ, {"DATABASE_URL": "postgresql://example"}, clear=True), \
+             patch.object(server, "db") as database, \
+             patch.object(server, "seed") as seed:
+            server.initialize_database()
+
+        database.assert_not_called()
+        seed.assert_called_once_with()
 
 
 if __name__ == "__main__":
