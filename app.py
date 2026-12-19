@@ -36,41 +36,23 @@ def deployment_config_errors(environ=None):
     environ = os.environ if environ is None else environ
     errors = []
     placeholders = ("YOUR_", "PROJECT_REF", "DB_PASSWORD", "POOLER_HOST")
-    required = ("DATABASE_URL", "SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY")
-    for name in required:
-        value = environ.get(name, "").strip()
-        if not value:
-            errors.append(name)
-        elif any(placeholder in value.upper() for placeholder in placeholders):
-            errors.append(name)
 
     database_url = environ.get("DATABASE_URL", "").strip()
-    if database_url and "DATABASE_URL" not in errors:
+    if not database_url:
+        errors.append("DATABASE_URL")
+    elif any(placeholder in database_url.upper() for placeholder in placeholders):
+        errors.append("DATABASE_URL")
+    else:
         try:
             database = urllib.parse.urlsplit(database_url)
-            sslmodes = dict(urllib.parse.parse_qsl(database.query)).get("sslmode")
             if (
                 database.scheme not in ("postgres", "postgresql")
                 or not database.hostname
-                or not database.hostname.endswith(".pooler.supabase.com")
-                or database.port != 6543
                 or not database.username
-                or not database.password
             ):
-                errors.append("DATABASE_URL")
-            elif sslmodes not in ("require", "verify-ca", "verify-full"):
                 errors.append("DATABASE_URL")
         except ValueError:
             errors.append("DATABASE_URL")
-
-    supabase_url = environ.get("SUPABASE_URL", "").strip()
-    if supabase_url and "SUPABASE_URL" not in errors:
-        try:
-            supabase = urllib.parse.urlsplit(supabase_url)
-            if supabase.scheme != "https" or not supabase.hostname:
-                errors.append("SUPABASE_URL")
-        except ValueError:
-            errors.append("SUPABASE_URL")
 
     return list(dict.fromkeys(errors))
 

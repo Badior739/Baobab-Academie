@@ -93,32 +93,20 @@ class SupabaseUploadTests(unittest.TestCase):
             )
             server.close_db()
 
-    def test_vercel_config_accepts_secure_supabase_pooler_settings(self):
+    def test_vercel_config_accepts_aiven_and_postgres_settings(self):
         config = {
-            "DATABASE_URL": "postgresql://postgres.project:secret@aws-0-region.pooler.supabase.com:6543/postgres?sslmode=require",
-            "SUPABASE_URL": "https://project.supabase.co",
-            "SUPABASE_SERVICE_ROLE_KEY": "server-only-key",
+            "DATABASE_URL": "postgres://avnadmin:password@service-name.aivencloud.com:12345/defaultdb?sslmode=require",
         }
         self.assertEqual(app.deployment_config_errors(config), [])
 
-    def test_vercel_config_reports_missing_and_invalid_settings(self):
+    def test_vercel_config_reports_missing_or_invalid_database_url(self):
         config = {
-            "DATABASE_URL": "postgresql://postgres.project:secret@pooler.example:6543/postgres",
-            "SUPABASE_URL": "http://project.supabase.co",
-            "SUPABASE_SERVICE_ROLE_KEY": "YOUR_SERVICE_ROLE_KEY",
+            "DATABASE_URL": "YOUR_DATABASE_URL",
         }
         self.assertEqual(
             app.deployment_config_errors(config),
-            ["SUPABASE_SERVICE_ROLE_KEY", "DATABASE_URL", "SUPABASE_URL"],
+            ["DATABASE_URL"],
         )
-
-    def test_vercel_config_rejects_non_transaction_pooler(self):
-        config = {
-            "DATABASE_URL": "postgresql://postgres:secret@db.project.supabase.co:5432/postgres?sslmode=require",
-            "SUPABASE_URL": "https://project.supabase.co",
-            "SUPABASE_SERVICE_ROLE_KEY": "server-only-key",
-        }
-        self.assertEqual(app.deployment_config_errors(config), ["DATABASE_URL"])
 
     def test_sql_placeholders_are_adapted_for_postgres(self):
         with patch.dict(os.environ, {"DATABASE_URL": "postgresql://example"}):
