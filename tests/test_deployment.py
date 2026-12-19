@@ -1,9 +1,11 @@
 import os
 import re
+import sys
 import unittest
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
+import app
 import server
 
 
@@ -74,6 +76,49 @@ class SupabaseUploadTests(unittest.TestCase):
                     "complete": "lec_" + "a" * 20 + ".pdf",
                 }))
         self.assertEqual(error.exception.status, 404)
+
+    def test_postgres_connection_disables_prepared_statements(self):
+        connection = Mock()
+        psycopg = Mock(connect=Mock(return_value=connection))
+        rows = Mock(dict_row=object())
+        server.close_db()
+        with patch.dict(os.environ, {"DATABASE_URL": "postgresql://example"}), \
+             patch.dict(sys.modules, {"psycopg": psycopg, "psycopg.rows": rows}):
+            self.assertIs(server.db(), connection)
+            psycopg.connect.assert_called_once_with(
+                "postgresql://example",
+                row_factory=rows.dict_row,
+                connect_timeout=10,
+                prepare_threshold=None,
+            )
+            server.close_db()
+
+    def test_vercel_config_accepts_secure_supabase_pooler_settings(self):
+        config = {
+            "DATABASE_URL": "postgresql://postgres.project:secret@aws-0-region.pooler.supabase.com:6543/postgres?sslmode=require",
+            "SUPABASE_URL": "https://project.supabase.co",
+            "SUPABASE_SERVICE_ROLE_KEY": "server-only-key",
+        }
+        self.assertEqual(app.deployment_config_errors(config), [])
+
+    def test_vercel_config_reports_missing_and_invalid_settings(self):
+        config = {
+            "DATABASE_URL": "postgresql://postgres.project:secret@pooler.example:6543/postgres",
+            "SUPABASE_URL": "http://project.supabase.co",
+            "SUPABASE_SERVICE_ROLE_KEY": "YOUR_SERVICE_ROLE_KEY",
+        }
+        self.assertEqual(
+            app.deployment_config_errors(config),
+            ["SUPABASE_SERVICE_ROLE_KEY", "DATABASE_URL", "SUPABASE_URL"],
+        )
+
+    def test_vercel_config_rejects_non_transaction_pooler(self):
+        config = {
+            "DATABASE_URL": "postgresql://postgres:secret@db.project.supabase.co:5432/postgres?sslmode=require",
+            "SUPABASE_URL": "https://project.supabase.co",
+            "SUPABASE_SERVICE_ROLE_KEY": "server-only-key",
+        }
+        self.assertEqual(app.deployment_config_errors(config), ["DATABASE_URL"])
 
     def test_sql_placeholders_are_adapted_for_postgres(self):
         with patch.dict(os.environ, {"DATABASE_URL": "postgresql://example"}):

@@ -62,12 +62,14 @@ Ne les activez pas sur un déploiement public. Pour créer un administrateur san
 1. Créez un projet Supabase et exécutez `supabase/schema.sql` dans le SQL Editor. Cela crée le schéma, les catégories de départ et le bucket privé `baobab-media`.
 2. Dans Vercel, importez le dépôt GitHub `Badior739/Baobab-Academie`. Vercel détecte l'application FastAPI dans `app.py`.
 3. Configurez ces variables d'environnement dans les paramètres Vercel (Production et Preview) :
-   - `DATABASE_URL` : chaîne du **transaction pooler** Supabase avec SSL.
-   - `SUPABASE_URL` : URL du projet.
-   - `SUPABASE_SERVICE_ROLE_KEY` : clé secrète du serveur, jamais dans le navigateur.
+   - `DATABASE_URL` : URI PostgreSQL du **transaction pooler** Supabase (port `6543`), avec `sslmode=require`. Copiez-la depuis **Supabase → Connect → Transaction pooler** et encodez en URL les caractères spéciaux du mot de passe.
+   - `SUPABASE_URL` : URL HTTPS du projet.
+   - `SUPABASE_SERVICE_ROLE_KEY` : clé secrète du serveur, jamais dans le navigateur ni dans une variable `NEXT_PUBLIC_*`.
    - `SUPABASE_STORAGE_BUCKET=baobab-media`, `BAOBAB_HTTPS=1`, `BAOBAB_SEED_DEMO=0`.
 4. Autorisez le domaine Vercel de l'application dans les paramètres CORS/API de Supabase Storage pour les téléversements directs. Les fichiers sont envoyés avec des URL signées ; le serveur Vercel ne reçoit pas leur contenu.
 5. Déployez. Inscrivez votre compte, puis promouvez-le administrateur avec la requête SQL du §7. Le mode test des paiements est désactivé dans le schéma de production ; configurez vos numéros Mobile Money dans l'administration.
+
+L'application vérifie à chaque requête que les variables requises sont renseignées, que `DATABASE_URL` pointe vers le pooler Supabase sur le port `6543` avec TLS, et que `SUPABASE_URL` est en HTTPS. Une configuration invalide renvoie `503` avec le nom des variables à corriger, jamais leur valeur. Psycopg désactive les requêtes préparées pour rester compatible avec le mode transaction du pooler. Vercel active automatiquement l'attribut `Secure` des cookies.
 
 Le dossier local `data/` (base SQLite et téléversements éventuels) est ignoré par Git et **n'est pas transféré** vers Supabase. Si ces données doivent être conservées, exportez-les et migrez-les séparément avant la mise en production.
 
