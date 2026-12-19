@@ -1,11 +1,12 @@
 import os
 import re
+import sys
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
-from app import missing_configuration
+import app
 import server
 
 
@@ -77,6 +78,37 @@ class SupabaseUploadTests(unittest.TestCase):
                 }))
         self.assertEqual(error.exception.status, 404)
 
+    def test_postgres_connection_disables_prepared_statements(self):
+        connection = Mock()
+        psycopg = Mock(connect=Mock(return_value=connection))
+        rows = Mock(dict_row=object())
+        server.close_db()
+        with patch.dict(os.environ, {"DATABASE_URL": "postgresql://example"}), \
+             patch.dict(sys.modules, {"psycopg": psycopg, "psycopg.rows": rows}):
+            self.assertIs(server.db(), connection)
+            psycopg.connect.assert_called_once_with(
+                "postgresql://example",
+                row_factory=rows.dict_row,
+                connect_timeout=10,
+                prepare_threshold=None,
+            )
+            server.close_db()
+
+    def test_vercel_config_accepts_aiven_and_postgres_settings(self):
+        config = {
+            "DATABASE_URL": "postgres://avnadmin:password@service-name.aivencloud.com:12345/defaultdb?sslmode=require",
+        }
+        self.assertEqual(app.deployment_config_errors(config), [])
+
+    def test_vercel_config_reports_missing_or_invalid_database_url(self):
+        config = {
+            "DATABASE_URL": "YOUR_DATABASE_URL",
+        }
+        self.assertEqual(
+            app.deployment_config_errors(config),
+            ["DATABASE_URL"],
+        )
+
     def test_sql_placeholders_are_adapted_for_postgres(self):
         with patch.dict(os.environ, {"DATABASE_URL": "postgresql://example"}):
             self.assertEqual(server._sql("SELECT * FROM users WHERE id=?"), "SELECT * FROM users WHERE id=%s")
@@ -103,23 +135,23 @@ class SupabaseUploadTests(unittest.TestCase):
 
     def test_static_paths_do_not_require_database_configuration(self):
         with patch.dict(os.environ, {}, clear=True):
-            self.assertEqual(missing_configuration("/"), [])
-            self.assertEqual(missing_configuration("/app.js"), [])
+            self.assertEqual(app.missing_configuration("/"), [])
+            self.assertEqual(app.missing_configuration("/app.js"), [])
             self.assertEqual(
-                missing_configuration("/api/config"),
+                app.missing_configuration("/api/config"),
                 ["DATABASE_URL"],
             )
 
     def test_auth_routes_do_not_require_supabase_storage_configuration(self):
-        with patch.dict(os.environ, {"DATABASE_URL": "postgresql://example"}, clear=True):
-            self.assertEqual(missing_configuration("/api/auth/login"), [])
-            self.assertEqual(missing_configuration("/api/me"), [])
+        with patch.dict(os.environ, {"DATABASE_URL": "postgresql://user@example/db"}, clear=True):
+            self.assertEqual(app.missing_configuration("/api/auth/login"), [])
+            self.assertEqual(app.missing_configuration("/api/me"), [])
 
     def test_upload_and_media_routes_require_supabase_configuration(self):
-        with patch.dict(os.environ, {"DATABASE_URL": "postgresql://example"}, clear=True):
+        with patch.dict(os.environ, {"DATABASE_URL": "postgresql://user@example/db"}, clear=True):
             storage = ["SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY"]
-            self.assertEqual(missing_configuration("/api/upload"), storage)
-            self.assertEqual(missing_configuration("/media/lec_abc.pdf"), storage)
+            self.assertEqual(app.missing_configuration("/api/upload"), storage)
+            self.assertEqual(app.missing_configuration("/media/lec_abc.pdf"), storage)
 
     def test_postgres_server_startup_does_not_run_sqlite_schema(self):
         with patch.dict(os.environ, {"DATABASE_URL": "postgresql://example"}, clear=True), \

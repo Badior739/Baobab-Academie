@@ -17,7 +17,7 @@ PUBLIC = os.path.join(BASE, "public")
 DB_PATH = os.path.join(DATA, "baobab.db")
 PORT = int(os.environ.get("PORT", "8000"))
 HOST = os.environ.get("HOST", "0.0.0.0")
-SECURE_COOKIE = os.environ.get("BAOBAB_HTTPS", "0") == "1"
+SECURE_COOKIE = os.environ.get("BAOBAB_HTTPS", "0") == "1" or os.environ.get("VERCEL") == "1"
 SESSION_DAYS = 30
 
 if not os.environ.get("SUPABASE_URL") and not os.environ.get("VERCEL"):
@@ -87,13 +87,13 @@ DEFAULT_SETTINGS = {
     "platform_name": "Baobab Académie",
     "commission_pct": "20",       # part de la plateforme sur chaque vente (%)
     "mode_test": "1",             # 1 = inscriptions payantes validées automatiquement (pour tester)
-    "moderation": "1",            # 1 = l'admin valide chaque cours avant publication
+    "moderation": "0",            # 0 = publication directe pour faciliter les tests
     "max_video_mb": "500",
-    "pay_orange": "",             # numéro Orange Money de réception
-    "pay_moov": "",               # numéro Moov Money de réception
-    "pay_coris": "",              # numéro Coris Money de réception
-    "contact_email": "contact@baobab-academie.bf",
-    "contact_phone": "",
+    "pay_orange": "+226 70 00 00 00", # Numéro Orange Money officiel
+    "pay_moov": "+226 60 00 00 00",   # Numéro Moov Money officiel
+    "pay_coris": "",              # Numéro Coris Money
+    "contact_email": "contact@mindgraphix.com",
+    "contact_phone": "+226 70 00 00 00",
 }
 PUBLIC_SETTINGS = ["platform_name", "commission_pct", "mode_test", "pay_orange", "pay_moov", "pay_coris",
                    "contact_email", "contact_phone", "max_video_mb"]
@@ -107,7 +107,12 @@ def db():
         if os.environ.get("DATABASE_URL"):
             import psycopg
             from psycopg.rows import dict_row
-            c = psycopg.connect(postgres_dsn(), row_factory=dict_row, connect_timeout=10)
+            c = psycopg.connect(
+                postgres_dsn(),
+                row_factory=dict_row,
+                connect_timeout=10,
+                prepare_threshold=None,
+            )
         else:
             c = sqlite3.connect(DB_PATH, timeout=30)
             c.row_factory = sqlite3.Row

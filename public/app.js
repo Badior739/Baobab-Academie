@@ -194,7 +194,7 @@ function renderFoot() {
       <p class="mt" style="max-width:330px">La plateforme burkinabè de formation en ligne : apprenez un métier avec des professionnels, à votre rythme.</p></div>
     <div><h4>Apprendre</h4><a href="#/catalogue">Toutes les formations</a><a href="#/mes-formations">Mes formations</a><a href="#/verifier">Vérifier un certificat</a></div>
     <div><h4>Enseigner</h4><a href="#/enseigner">Devenir formateur</a><a href="#/inscription?role=formateur">Créer un compte formateur</a></div>
-    <div><h4>Contact</h4>${s.contact_email ? `<div class="sc-i">${ico('mail', 17)}${esc(s.contact_email)}</div>` : ''}${s.contact_phone ? `<div class="sc-i">${ico('phone', 17)}${esc(s.contact_phone)}</div>` : ''}<div class="sc-i">${ico('pin', 17)}Burkina Faso</div></div>
+    <div><h4>Contact & Légal</h4>${s.contact_email ? `<div class="sc-i">${ico('mail', 17)}${esc(s.contact_email)}</div>` : ''}${s.contact_phone ? `<div class="sc-i">${ico('phone', 17)}${esc(s.contact_phone)}</div>` : ''}<div class="sc-i">${ico('pin', 17)}Bobo-Dioulasso, Secteur 2, Burkina Faso</div><div class="mt" style="font-size:0.9rem"><a href="#/confidentialite">Politique de confidentialité</a> · <a href="#/cgu">CGU</a></div></div>
   </div><div class="fl"><span>© ${new Date().getFullYear()} ${esc(s.platform_name)}</span><span>Fait au Faso pour ceux qui apprennent en travaillant.</span></div></div></footer>`;
 }
 
@@ -389,7 +389,7 @@ on(/^\/catalogue$/, async (_, qy) => {
     const p = new URLSearchParams(); Object.entries(f).forEach(([k, v]) => v && p.set(k, v));
     history.replaceState(null, '', '#/catalogue' + (p.toString() ? '?' + p : ''));
     const { courses } = await api('/courses?' + p);
-    $('#cnt').textContent = courses.length ? plural(courses.length, 'formation trouvée', 'formations trouvées') : '';
+    const cnt = $('#cnt'); if (cnt) cnt.textContent = courses.length ? plural(courses.length, 'formation trouvée', 'formations trouvées') : '';
     $('#res').innerHTML = courses.length ? `<div class="courses">${courses.map(courseCard).join('')}</div>` : emptyBox('search', 'Aucune formation ne correspond', 'Essayez un autre domaine ou retirez un filtre.', '<a class="btn mt" href="#/catalogue">Réinitialiser</a>');
     fxInit($('#res'), true);
   };
@@ -536,6 +536,35 @@ on(/^\/verifier(?:\/([\w-]+))?$/, async ([code]) => {
       $('#res').innerHTML = `<div class="ok">${ico('shield', 22)}<span><b>Certificat authentique.</b> Décerné à <b>${esc(c.learner)}</b> pour la formation « ${esc(c.title)} », le ${fdate(c.created_at)}. Formateur : ${esc(c.instructor)}.</span></div>`;
     } catch (x) { $('#res').innerHTML = `<div class="err">${ico('info', 20)}<span>${esc(x.message)}</span></div>`; }
   }
+});
+
+/* ================================================================ PAGES LÉGALES */
+on(/^\/confidentialite$/, async () => {
+  view(`<section class="banner"><div class="wrap"><h1>Politique de confidentialité</h1><p>Protection de vos données personnelles sur Baobab Académie.</p></div></section>
+  <div class="wrap sec narrow card pad">
+    <h3>1. Collecte des données</h3>
+    <p>Nous collectons uniquement les informations nécessaires à votre inscription et à votre suivi pédagogique : nom, e-mail, téléphone et progression dans les cours.</p>
+    <h3 class="mt2">2. Utilisation des données</h3>
+    <p>Vos données servent exclusivement à vous délivrer les formations, gérer vos certificats et valider vos paiements par Mobile Money. Elles ne sont jamais revendues.</p>
+    <h3 class="mt2">3. Sécurité</h3>
+    <p>Les mots de passe sont hachés de manière sécurisée et les communications sont chiffrées (HTTPS).</p>
+    <h3 class="mt2">4. Contact</h3>
+    <p>Pour toute question relative à vos données, contactez-nous à : <b>contact@mindgraphix.com</b>.</p>
+  </div>`, { dark: true });
+});
+
+on(/^\/cgu$/, async () => {
+  view(`<section class="banner"><div class="wrap"><h1>Conditions Générales d'Utilisation (CGU)</h1><p>Règles d'utilisation de la plateforme Baobab Académie.</p></div></section>
+  <div class="wrap sec narrow card pad">
+    <h3>1. Objet</h3>
+    <p>Baobab Académie est une plateforme burkinabè de formation en ligne permettant d'apprendre des métiers pratiques et d'interagir avec des formateurs.</p>
+    <h3 class="mt2">2. Comptes et Inscription</h3>
+    <p>L'inscription est gratuite. Chaque utilisateur s'engage à fournir des informations exactes. Les comptes formateurs font l'objet d'une validation pédagogique.</p>
+    <h3 class="mt2">3. Propriété intellectuelle</h3>
+    <p>Les cours, vidéos et supports pédagogiques publiés sur la plateforme sont protégés. Toute reproduction non autorisée est interdite.</p>
+    <h3 class="mt2">4. Paiements</h3>
+    <p>Les paiements des formations payantes s'effectuent par Mobile Money (Orange Money, Moov Money) ou selon les modalités indiquées sur la plateforme.</p>
+  </div>`, { dark: true });
 });
 
 /* ================================================================ DÉMARRAGE */

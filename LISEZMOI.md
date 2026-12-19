@@ -49,16 +49,19 @@ Ne les activez pas sur un déploiement public. Pour créer un administrateur san
 - **Domaines** : Informatique, Menuiserie, Couture, Cuisine, Agriculture, Entrepreneuriat, Électricité/Mécanique, Coiffure, Cordonnerie, Langues, Marketing digital, Art & Artisanat (modifiables dans Administration → Catégories).
 - **Certificat** : délivré quand toutes les leçons sont terminées et le quiz (s'il existe) réussi.
 
-## 5. Mise en ligne sur un serveur (VPS)
+## 5. Mise en ligne sur un VPS Ubuntu
 
-1. Copiez le dossier sur le serveur (ex. `/opt/baobab-academie`).
-2. Lancez-le comme service : voir `baobab-academie.service` (systemd).
-3. Mettez un HTTPS devant : voir `Caddyfile.exemple` (certificat automatique) et utilisez `BAOBAB_HTTPS=1`.
-4. **Stockage** : les vidéos téléversées sont dans `data/uploads/`. Sur un petit VPS, préférez des vidéos **YouTube (non répertoriées)** ou Vimeo, et gardez les téléversements pour les PDF et petites vidéos. La taille maximale est réglable (Paramètres).
-5. **Sauvegarde** : copiez régulièrement le dossier `data/` (base `baobab.db` + fichiers).
+Le service `baobab-academie.service` est configuré pour PostgreSQL local et des fichiers stockés sur le disque du VPS. Il attend le code dans `/opt/baobab-academie`, l’environnement Python dans `.venv` et les données de l’application dans `/var/lib/baobab-academie`.
 
-## 6. Déploiement sur Vercel + Aiven + Supabase Storage
+1. Installez PostgreSQL de la même version majeure que la base source, puis restaurez sa sauvegarde dans une base locale `baobab`. Pour ce projet, l’URI système peut être `DATABASE_URL=postgresql:///baobab` si le rôle PostgreSQL `baobab` et l’utilisateur système `baobab` utilisent l’authentification locale par pair.
+2. Copiez le dépôt dans `/opt/baobab-academie` et installez les dépendances avec `uv sync` dans un environnement Python 3.12.
+3. Créez `/etc/baobab-academie.env` avec `DATABASE_URL=postgresql:///baobab`, protégez ce fichier (`root:root`, permissions `600`), puis installez le service systemd.
+4. Configurez Caddy avec `Caddyfile.exemple`. Le sous-domaine doit pointer vers le VPS pour que Caddy obtienne son certificat HTTPS. Pour `baobab.mindgraphix.com`, l’enregistrement DNS est de type `A`, nom `baobab`, cible `45.15.41.13`.
+5. Les fichiers téléversés sont conservés dans `/var/lib/baobab-academie/uploads/`. Sauvegardez régulièrement la base PostgreSQL et ce répertoire. Ne supprimez pas les anciennes sources avant d’avoir testé la connexion et les données migrées.
 
+## 6. Déploiement sur Vercel
+
+### Option Aiven + Supabase Storage
 1. Créez un service PostgreSQL sur Aiven et copiez son URI de connexion avec SSL.
 2. Connectez-vous à la base Aiven et exécutez, dans l’ordre, `aiven/01-tables.sql`, `aiven/02-tables-and-indexes.sql` puis `aiven/03-default-data.sql`. Chaque fichier contient au plus 10 lignes pour respecter la limite de l’éditeur Aiven. Ensemble, ils créent les tables, les catégories et les paramètres de départ ; ils ne créent pas de stockage de fichiers.
 3. Dans Vercel, importez le dépôt GitHub `Badior739/Baobab-Academie`. Vercel détecte l'application FastAPI dans `app.py`.
@@ -69,6 +72,20 @@ Ne les activez pas sur un déploiement public. Pour créer un administrateur san
 `supabase/schema.sql` est destiné à Supabase et ne doit pas être exécuté sur Aiven : il référence notamment `storage.buckets` et active les politiques RLS propres à Supabase. Utilisez les trois fichiers `aiven/` sur Aiven. La création du schéma ne copie pas les données déjà présentes dans Supabase ; leur transfert doit être effectué séparément si vous souhaitez conserver les comptes, cours et inscriptions.
 
 Le dossier local `data/` (base SQLite et téléversements éventuels) est ignoré par Git et **n'est pas transféré** vers Aiven ou Supabase. Les fichiers continueront à être stockés dans Supabase Storage.
+### Option Supabase (base et stockage)
+1. Créez un projet Supabase et exécutez `supabase/schema.sql` dans le SQL Editor. Cela crée le schéma, les catégories de départ et le bucket privé `baobab-media`.
+2. Dans Vercel, importez le dépôt GitHub `Badior739/Baobab-Academie`. Vercel détecte l'application FastAPI dans `app.py`.
+3. Configurez ces variables d'environnement dans les paramètres Vercel (Production et Preview) :
+   - `DATABASE_URL` : URI PostgreSQL du **transaction pooler** Supabase (port `6543`), avec `sslmode=require`. Copiez-la depuis **Supabase → Connect → Transaction pooler** et encodez en URL les caractères spéciaux du mot de passe.
+   - `SUPABASE_URL` : URL HTTPS du projet.
+   - `SUPABASE_SERVICE_ROLE_KEY` : clé secrète du serveur, jamais dans le navigateur ni dans une variable `NEXT_PUBLIC_*`.
+   - `SUPABASE_STORAGE_BUCKET=baobab-media`, `BAOBAB_HTTPS=1`, `BAOBAB_SEED_DEMO=0`.
+4. Autorisez le domaine Vercel de l'application dans les paramètres CORS/API de Supabase Storage pour les téléversements directs. Les fichiers sont envoyés avec des URL signées ; le serveur Vercel ne reçoit pas leur contenu.
+5. Déployez. Inscrivez votre compte, puis promouvez-le administrateur avec la requête SQL du §7. Le mode test des paiements est désactivé dans le schéma de production ; configurez vos numéros Mobile Money dans l'administration.
+
+L’application vérifie la forme de `DATABASE_URL` et renvoie `503` avec le nom d’une variable invalide, jamais sa valeur. Pour Supabase, utilisez le transaction pooler (port `6543`) avec TLS. Psycopg désactive les requêtes préparées pour rester compatible avec les poolers PostgreSQL ; Vercel active automatiquement l’attribut `Secure` des cookies.
+
+Le dossier local `data/` (base SQLite et téléversements éventuels) est ignoré par Git et **n'est pas transféré** vers Supabase. Si ces données doivent être conservées, exportez-les et migrez-les séparément avant la mise en production.
 
 ## 7. Créer un administrateur sans les comptes de démonstration
 

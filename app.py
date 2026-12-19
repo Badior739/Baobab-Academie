@@ -1,5 +1,6 @@
 import io
 import os
+import urllib.parse
 
 from fastapi import FastAPI, Request
 from fastapi.concurrency import run_in_threadpool
@@ -31,23 +32,48 @@ class VercelRequestHandler(server.Handler):
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 
 
+def deployment_config_errors(environ=None):
+    environ = os.environ if environ is None else environ
+    errors = []
+    placeholders = ("YOUR_", "PROJECT_REF", "DB_PASSWORD", "POOLER_HOST")
+
+    database_url = environ.get("DATABASE_URL", "").strip()
+    if not database_url:
+        errors.append("DATABASE_URL")
+    elif any(placeholder in database_url.upper() for placeholder in placeholders):
+        errors.append("DATABASE_URL")
+    else:
+        try:
+            database = urllib.parse.urlsplit(database_url)
+            if (
+                database.scheme not in ("postgres", "postgresql")
+                or not database.hostname
+                or not database.username
+            ):
+                errors.append("DATABASE_URL")
+        except ValueError:
+            errors.append("DATABASE_URL")
+
+    return list(dict.fromkeys(errors))
+
+
 def missing_configuration(path):
-    missing = []
-    if path.startswith("/api/") and not os.environ.get("DATABASE_URL"):
-        missing.append("DATABASE_URL")
+    if not path.startswith(("/api/", "/media/")):
+        return []
+    missing = deployment_config_errors()
     if path == "/api/upload" or path.startswith("/media/"):
         missing.extend(name for name in ("SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY")
                        if not os.environ.get(name))
-    return missing
+    return list(dict.fromkeys(missing))
 
 
 @app.api_route("/", methods=["GET", "HEAD", "POST", "PUT", "DELETE"])
 @app.api_route("/{path:path}", methods=["GET", "HEAD", "POST", "PUT", "DELETE"])
 async def dispatch(request: Request):
-    missing = missing_configuration(request.url.path)
-    if missing:
+    config_errors = missing_configuration(request.url.path)
+    if config_errors:
         return Response(
-            content=b"Deployment configuration is incomplete.",
+            content=("Deployment configuration is invalid: " + ", ".join(config_errors)).encode(),
             status_code=503,
             media_type="text/plain",
         )
