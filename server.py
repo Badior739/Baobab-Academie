@@ -410,7 +410,7 @@ def api_seed_pilot(ctx):
             cur.execute("SELECT id, status FROM courses WHERE title=%s", (title,))
             existing = cur.fetchone()
             if existing:
-                return {"status": "already_present", "id": existing[0]}
+                return {"status": "already_present", "id": existing["id"]}
             
             cur.execute("SELECT id FROM categories WHERE name=%s", ("Marketing digital",))
             cat = cur.fetchone()
@@ -419,13 +419,13 @@ def api_seed_pilot(ctx):
                 cat = cur.fetchone()
             if not cat:
                 return {"error": "aucune catégorie trouvée"}
-            category_id = cat[0]
+            category_id = cat["id"]
             
             cur.execute("SELECT id, email, role FROM users WHERE role IN ('formateur', 'admin') ORDER BY CASE role WHEN 'formateur' THEN 0 ELSE 1 END, id ASC LIMIT 1")
             inst = cur.fetchone()
             if not inst:
                 return {"error": "aucun compte formateur ou admin trouvé"}
-            instructor_id = inst[0]
+            instructor_id = inst["id"]
             
             ts = now()
             description = (
@@ -468,7 +468,7 @@ def api_seed_pilot(ctx):
                     ts,
                 ),
             )
-            course_id = cur.fetchone()[0]
+            course_id = cur.fetchone()["id"]
             
             sections_data = [
                 (
@@ -532,7 +532,7 @@ def api_seed_pilot(ctx):
                     "INSERT INTO sections(course_id, title, position) VALUES (%s,%s,%s) RETURNING id",
                     (course_id, s_title, s_pos),
                 )
-                section_id = cur.fetchone()[0]
+                section_id = cur.fetchone()["id"]
                 for l_pos, (l_title, l_type, l_content, l_dur, l_prev) in enumerate(lessons, 1):
                     cur.execute(
                         """
