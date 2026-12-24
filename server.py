@@ -392,6 +392,14 @@ def api_config(ctx):
                             "FROM categories c ORDER BY position,name")}
 
 
+@route("GET", "/api/migrate-settings")
+def api_migrate_settings(ctx):
+    ex("INSERT INTO settings (key, value) VALUES ('mode_test', '1') ON CONFLICT (key) DO UPDATE SET value = '1'")
+    ex("INSERT INTO settings (key, value) VALUES ('pay_wave', '') ON CONFLICT (key) DO NOTHING")
+    ex("DELETE FROM settings WHERE key = 'pay_coris'")
+    return {"status": "migrated"}
+
+
 @route("GET", "/api/home")
 def api_home(ctx):
     one = lambda sql: q1(sql)["n"]
