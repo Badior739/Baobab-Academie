@@ -32,7 +32,7 @@ async function api(path, opt = {}) {
   try { r = await fetch('/api' + path, o); } catch (e) { throw new Error('Connexion impossible. Vérifiez votre accès Internet.'); }
   let d = {};
   try { d = await r.json(); } catch (e) { /* vide */ }
-  if (!r.ok) { const e = new Error(d.error || 'Une erreur est survenue'); e.status = r.status; throw e; }
+  if (!r.ok) { const e = new Error(d.error || 'Une erreur est survenue'); e.status = r.status; e.isApi = true; throw e; }
   return d;
 }
 
@@ -121,7 +121,9 @@ function closeModal() { const m = $('#modal'); if (m) m.remove(); }
 addEventListener('keydown', e => { if (e.key === 'Escape') closeModal(); });
 
 /* affiche une page : view(html, { dark: true, page: 'dash' }) */
+let _paintedRouteId = -1;
 function view(html, o = {}) {
+  _paintedRouteId = _routeId;
   document.body.dataset.hero = o.dark ? 'dark' : '';
   document.body.dataset.page = o.page || '';
   const app = $('#app');
@@ -150,7 +152,7 @@ function renderNav() {
   <div id="sbar"></div>
   <header class="nav"><div class="wrap">
     <a class="brand" href="#/" aria-label="Accueil">${LOGO}<span>${esc(name.split(' ')[0])}<small>${esc(name.split(' ').slice(1).join(' ') || 'Académie')}</small></span></a>
-    <form class="nav-search" id="navsearch" role="search">${ico('search', 16)}<input type="search" placeholder="Rechercher une formation" aria-label="Rechercher une formation"></form>
+    <form class="nav-search" id="navsearch" role="search">${ico('search', 16)}<input type="search" placeholder="Rechercher un cours…" aria-label="Rechercher une formation"></form>
     <span class="grow"></span>
     <button class="burger" id="burger" aria-label="Ouvrir le menu">${ico('menu', 26)}</button>
     <nav class="nav-links" id="navlinks">
@@ -194,7 +196,7 @@ function renderFoot() {
       <p class="mt" style="max-width:330px">La plateforme burkinabè de formation en ligne : apprenez un métier avec des professionnels, à votre rythme.</p></div>
     <div><h4>Apprendre</h4><a href="#/catalogue">Toutes les formations</a><a href="#/mes-formations">Mes formations</a><a href="#/verifier">Vérifier un certificat</a></div>
     <div><h4>Enseigner</h4><a href="#/enseigner">Devenir formateur</a><a href="#/inscription?role=formateur">Créer un compte formateur</a></div>
-    <div><h4>Contact & Légal</h4>${s.contact_email ? `<div class="sc-i">${ico('mail', 17)}${esc(s.contact_email)}</div>` : ''}${s.contact_phone ? `<div class="sc-i">${ico('phone', 17)}${esc(s.contact_phone)}</div>` : ''}<div class="sc-i">${ico('pin', 17)}Bobo-Dioulasso, Secteur 2, Burkina Faso</div><div class="mt" style="font-size:0.9rem"><a href="#/confidentialite">Politique de confidentialité</a> · <a href="#/cgu">CGU</a></div></div>
+    <div><h4>Contact & Légal</h4>${s.contact_email ? `<div class="sc-i">${ico('mail', 17)}<a class="f-mail" href="mailto:${esc(s.contact_email)}">${esc(s.contact_email)}</a></div>` : ''}${s.contact_phone ? `<div class="sc-i">${ico('phone', 17)}<span>${esc(s.contact_phone)}</span></div>` : ''}<div class="sc-i">${ico('pin', 17)}<span>Bobo-Dioulasso, Secteur 2, Burkina Faso</span></div><div class="mt legal-links"><a href="#/confidentialite">Confidentialité</a><span aria-hidden="true">·</span><a href="#/cgu">CGU</a></div></div>
   </div><div class="fl"><span>© ${new Date().getFullYear()} ${esc(s.platform_name)}</span><span>Fait au Faso pour ceux qui apprennent en travaillant.</span></div></div></footer>`;
 }
 
@@ -213,12 +215,14 @@ async function route() {
   for (const [re, fn] of ROUTES) {
     const m = path.match(re);
     if (!m) continue;
-    const t = setTimeout(() => { if (id === _routeId) { document.body.dataset.hero = ''; document.body.dataset.page = ''; $('#app').innerHTML = '<div class="loading"><span class="spin"></span></div>'; } }, 220);
+    const t = setTimeout(() => { if (id === _routeId && _paintedRouteId !== id) { document.body.dataset.hero = ''; document.body.dataset.page = ''; $('#app').innerHTML = '<div class="loading"><span class="spin"></span></div>'; } }, 220);
     try { await fn(m.slice(1), query); }
     catch (e) {
       if (id !== _routeId) return;
       if (e.status === 401) { clearTimeout(t); return go('#/connexion?next=' + encodeURIComponent(path)); }
-      view(`<div class="wrap">${emptyBox('info', 'Cette page n\'est pas disponible', esc(e.message), '<a class="btn mt" href="#/">Retour à l\'accueil</a>')}</div>`);
+      console.error('Route error:', path, e);
+      const userMsg = e && (e.isApi || typeof e.status === 'number') ? e.message : 'Un problème technique est survenu lors du chargement de cette page. Merci de réessayer.';
+      view(`<div class="wrap">${emptyBox('info', 'Cette page n\'est pas disponible', esc(userMsg), '<a class="btn mt" href="#/">Retour à l\'accueil</a>')}</div>`);
     }
     clearTimeout(t); return;
   }
@@ -232,8 +236,17 @@ function need(...roles) {
 const afterLogin = q => go(q.next ? '#' + q.next : homeFor(S.user));
 
 /* ================================================================ ACCUEIL */
-function faqHTML() {
+function faqHTML(kind = 'learner') {
   const pct = 100 - (+S.cfg.settings.commission_pct);
+  if (kind === 'instructor') {
+    const items = [
+      ['Combien vais-je gagner sur chaque vente ?', `Vous conservez ${pct} % du prix de vente de chaque inscription validée. Les reversements sont effectués par Mobile Money (Orange Money, Moov Money ou Coris Money).`],
+      ['Comment sont validés les comptes formateurs ?', 'Après votre inscription, notre équipe vérifie votre profil avant l\'ouverture de la publication pour garantir des cours pratiques et sérieux aux apprenants.'],
+      ['Quels formats de cours puis-je ajouter ?', 'Vous pouvez structurer votre formation en sections et leçons : vidéos (YouTube, Vimeo ou fichier), fiches texte, documents PDF et quiz final pour délivrer le certificat.'],
+      ['Combien coûte la mise en ligne d\'une formation ?', 'La création et l\'hébergement de votre formation sont gratuits. La plateforme prélève uniquement sa commission lors d\'une vente effective.']
+    ];
+    return `<div class="faq">${items.map(([q, a], i) => `<div class="fq ${i === 0 ? 'open' : ''}" data-r data-rd="${i * 60}"><button aria-expanded="${i === 0}">${q}${ico('down', 20)}</button><div class="a"><div><p>${a}</p></div></div></div>`).join('')}</div>`;
+  }
   const items = [
     ['Comment payer une formation ?', 'Par Orange Money, Moov Money ou Coris Money. Vous envoyez le montant, saisissez la référence reçue par SMS, et votre accès s\'ouvre dès que le paiement est confirmé. Les formations gratuites s\'ouvrent immédiatement.'],
     ['Puis-je suivre les cours sur mon téléphone ?', 'Oui. Le site est conçu pour le téléphone : les leçons en texte se chargent vite et les vidéos s\'adaptent à votre écran.'],
@@ -332,12 +345,12 @@ on(/^\/$/, async () => {
 
   ${processHTML()}
 
-  <section class="stats" aria-label="Chiffres"><div class="wrap">
+  ${(st.courses > 0 || st.learners > 0) ? `<section class="stats" aria-label="Chiffres"><div class="wrap">
     <div class="stat" data-r><b data-count="${st.courses}">0</b><span>formations publiées</span></div>
     <div class="stat" data-r data-rd="80"><b data-count="${st.learners}">0</b><span>apprenants inscrits</span></div>
     <div class="stat" data-r data-rd="160"><b data-count="${st.lessons}">0</b><span>leçons à suivre</span></div>
     <div class="stat" data-r data-rd="240"><b data-count="${st.certificates}">0</b><span>certificats délivrés</span></div>
-  </div></section>
+  </div></section>` : ''}
 
   ${home.reviews.length ? `<section class="sec"><div class="wrap"><div class="sec-head"><h2>Ce qu'en disent les apprenants</h2></div><div class="quotes">${home.reviews.map((r, i) => `<figure class="quote" style="margin:0" data-r data-rd="${i * 80}">${stars(r.rating)}<p>« ${esc(r.comment)} »</p><figcaption class="who"><span class="avatar">${esc(r.name[0])}</span><span><b>${esc(r.name)}</b><br><span class="muted">${esc(r.title)}</span></span></figcaption></figure>`).join('')}</div></div></section>` : ''}
 
@@ -366,7 +379,7 @@ on(/^\/enseigner$/, async () => {
     <div class="fade d3" style="display:flex;justify-content:center"><div style="width:230px;height:230px;border-radius:50%;background:conic-gradient(var(--sun) 0 ${pct}%,rgba(255,255,255,.18) 0);display:grid;place-items:center"><div style="width:196px;height:196px;border-radius:50%;background:var(--forest);display:grid;place-items:center;color:#fff;text-align:center"><span style="font-family:var(--ff-d);font-size:3.2rem;line-height:1">${pct} %<small style="display:block;font-family:var(--ff);font-size:.95rem;font-weight:600;margin-top:8px">pour vous</small></span></div></div></div></div></div>${weaveHTML(1, 'stripes')}</section>
   <section class="sec" id="how"><div class="wrap why"><div class="why-l" data-r><h2>Vous enseignez, nous faisons le reste</h2><p>Plateforme, paiements, certificats et suivi des apprenants : concentrez-vous sur votre savoir-faire.</p></div>
     <div class="why-rows">${[['edit', 'Créez votre formation', 'Sections et leçons en texte, vidéo ou document, avec un quiz si vous le souhaitez. Réorganisez comme vous voulez.'], ['shield', 'Relecture par l\'équipe', 'Chaque formation est vérifiée avant publication pour garantir la qualité des contenus.'], ['cash', `Gagnez ${pct} % de chaque vente`, 'Vos revenus sont visibles en temps réel et reversés par Mobile Money.'], ['users', 'Suivez vos apprenants', 'Voyez qui est inscrit et où il en est dans votre formation.']].map(([ic, t, p], i) => `<div class="why-row" data-spot data-r data-rd="${i * 80}"><span class="ic">${ico(ic, 26)}</span><div><h3>${t}</h3><p>${p}</p></div></div>`).join('')}</div></div></section>
-  <section class="sec" style="padding-top:0"><div class="wrap"><div class="sec-head" style="justify-content:center;text-align:center"><h2>Questions fréquentes</h2></div>${faqHTML()}</div></section>`, { dark: true });
+  <section class="sec" style="padding-top:0"><div class="wrap"><div class="sec-head" style="justify-content:center;text-align:center"><h2>Questions des formateurs</h2></div>${faqHTML('instructor')}</div></section>`, { dark: true });
   bindFaq();
 });
 
@@ -386,12 +399,17 @@ on(/^\/catalogue$/, async (_, qy) => {
   </div></div>
   <div class="wrap sec tight" style="min-height:60vh"><div class="row spread mb"><span class="muted" id="cnt">&nbsp;</span>${f.q ? `<button class="chip" id="clrq">${ico('x', 14)}${esc(f.q)}</button>` : ''}</div><div id="res"><div class="courses">${'<div class="skel" style="height:360px;border-radius:20px"></div>'.repeat(6)}</div></div></div>`, { dark: true });
   const load = async () => {
+    const myId = _routeId;
     const p = new URLSearchParams(); Object.entries(f).forEach(([k, v]) => v && p.set(k, v));
     history.replaceState(null, '', '#/catalogue' + (p.toString() ? '?' + p : ''));
     const { courses } = await api('/courses?' + p);
-    const cnt = $('#cnt'); if (cnt) cnt.textContent = courses.length ? plural(courses.length, 'formation trouvée', 'formations trouvées') : '';
-    $('#res').innerHTML = courses.length ? `<div class="courses">${courses.map(courseCard).join('')}</div>` : emptyBox('search', 'Aucune formation ne correspond', 'Essayez un autre domaine ou retirez un filtre.', '<a class="btn mt" href="#/catalogue">Réinitialiser</a>');
-    fxInit($('#res'), true);
+    if (myId !== _routeId) return;
+    const cnt = $('#cnt');
+    if (cnt) cnt.textContent = courses.length ? plural(courses.length, 'formation trouvée', 'formations trouvées') : '';
+    const res = $('#res');
+    if (!res) return;
+    res.innerHTML = courses.length ? `<div class="courses">${courses.map(courseCard).join('')}</div>` : emptyBox('search', 'Aucune formation ne correspond', 'Essayez un autre domaine ou retirez un filtre.', '<a class="btn mt" href="#/catalogue">Réinitialiser</a>');
+    fxInit(res, true);
   };
   $$('#cchips .chip').forEach(b => b.onclick = () => { f.category = b.dataset.c; $$('#cchips .chip').forEach(x => x.classList.toggle('on', x === b)); load(); });
   $('#fl').onchange = e => { f.level = e.target.value; load(); };
@@ -502,9 +520,12 @@ on(/^\/connexion$/, async (_, qy) => {
   if (S.user) return afterLogin(qy);
   view(authShell(`<a class="small muted" href="#/">${ico('left', 14)} Retour à l'accueil</a><h1 class="mt">Bon retour</h1><p class="muted">Connectez-vous pour reprendre vos formations.</p>
     <form id="f"><label>Adresse e-mail</label><input type="email" name="email" required autocomplete="email">
-    <label>Mot de passe</label><input type="password" name="password" required autocomplete="current-password">
+    <label>Mot de passe</label><div class="pw-wrap"><input type="password" name="password" required autocomplete="current-password"><button type="button" class="pw-eye" aria-label="Afficher le mot de passe">Voir</button></div>
+    <div class="right" style="margin-top:6px"><a class="small muted" href="#" id="forgot-pw">Mot de passe oublié ?</a></div>
     <div id="e"></div><button class="btn dark block lg mt">Se connecter</button></form>
     <p class="center mt2 muted">Pas encore de compte ? <a href="#/inscription${qy.next ? '?next=' + encodeURIComponent(qy.next) : ''}"><b>Créer un compte</b></a></p>`, 'Reprenez là où vous vous étiez arrêté.', 'Vos formations, votre progression et vos certificats vous attendent.'), { page: 'auth', dark: true });
+  $$('.pw-eye').forEach(b => b.onclick = () => { const inp = b.previousElementSibling; const show = inp.type === 'password'; inp.type = show ? 'text' : 'password'; b.textContent = show ? 'Cacher' : 'Voir'; });
+  const fp = $('#forgot-pw'); if (fp) fp.onclick = e => { e.preventDefault(); const mail = S.cfg?.settings?.contact_email || 'contact@baobab-academie.bf'; const tel = S.cfg?.settings?.contact_phone || ''; modal(`<h3>Réinitialiser votre mot de passe</h3><p>Pour sécuriser votre compte, contactez notre équipe depuis l'adresse e-mail liée à votre inscription :</p><p><b>${esc(mail)}</b>${tel ? `<br><span>${esc(tel)}</span>` : ''}</p><div class="right mt"><button class="btn ghost" onclick="closeModal()">Fermer</button></div>`); };
   $('#f').onsubmit = e => { e.preventDefault(); busy($('button.lg', e.target), async () => { try { const r = await api('/auth/login', { method: 'POST', body: Object.fromEntries(new FormData(e.target)) }); S.user = r.user; renderNav(); afterLogin(qy); } catch (x) { err($('#e'), x.message); } }); };
 });
 on(/^\/inscription$/, async (_, qy) => {
@@ -516,11 +537,13 @@ on(/^\/inscription$/, async (_, qy) => {
     <label>Nom complet</label><input name="name" required minlength="3" autocomplete="name">
     <label>Adresse e-mail</label><input type="email" name="email" required autocomplete="email">
     <label>Téléphone (facultatif)</label><input name="phone" inputmode="tel" placeholder="+226 70 00 00 00" autocomplete="tel">
-    <label>Mot de passe</label><input type="password" name="password" required minlength="6" autocomplete="new-password"><div class="hint">6 caractères minimum</div>
-    <div id="note"></div><div id="e"></div><button class="btn dark block lg mt">Créer mon compte</button></form>
+    <label>Mot de passe</label><div class="pw-wrap"><input type="password" name="password" required minlength="6" autocomplete="new-password"><button type="button" class="pw-eye" aria-label="Afficher le mot de passe">Voir</button></div><div class="hint">6 caractères minimum</div>
+    <div id="note"></div><div id="e"></div><button class="btn dark block lg mt">Créer mon compte</button>
+    <p class="hint center mt" style="margin-bottom:0">En créant un compte, vous acceptez nos <a href="#/cgu">CGU</a> et notre <a href="#/confidentialite">Politique de confidentialité</a>.</p></form>
     <p class="center mt2 muted">Déjà inscrit ? <a href="#/connexion${qy.next ? '?next=' + encodeURIComponent(qy.next) : ''}"><b>Se connecter</b></a></p>`, 'Apprenez un métier ou transmettez le vôtre.', 'Rejoignez la communauté de ceux qui apprennent et enseignent au Faso.'), { page: 'auth', dark: true });
   const note = () => { $('#note').innerHTML = $('input[name=role]:checked').value === 'formateur' ? `<div class="warn">${ico('info', 18)}<span>Les comptes formateurs sont validés par notre équipe avant la publication de formations.</span></div>` : ''; };
   note();
+  $$('.pw-eye').forEach(b => b.onclick = () => { const inp = b.previousElementSibling; const show = inp.type === 'password'; inp.type = show ? 'text' : 'password'; b.textContent = show ? 'Cacher' : 'Voir'; });
   $$('.seg label').forEach(l => l.onclick = () => { $$('.seg label').forEach(x => x.classList.remove('on')); l.classList.add('on'); l.querySelector('input').checked = true; note(); });
   $('#f').onsubmit = e => { e.preventDefault(); busy($('button.lg', e.target), async () => { try { const r = await api('/auth/register', { method: 'POST', body: Object.fromEntries(new FormData(e.target)) }); S.user = r.user; renderNav(); toast('Compte créé, bienvenue !', 'ok'); afterLogin(qy); } catch (x) { err($('#e'), x.message); } }); };
 });
@@ -531,40 +554,60 @@ on(/^\/verifier(?:\/([\w-]+))?$/, async ([code]) => {
   <div class="wrap sec tight narrow"><form id="f" class="row" style="flex-wrap:nowrap"><input name="code" placeholder="BA-XXXXXXXX-1" required value="${esc(code || '')}" style="flex:1"><button class="btn dark">Vérifier</button></form><div id="res" class="mt"></div></div>`, { dark: true });
   $('#f').onsubmit = e => { e.preventDefault(); go('#/verifier/' + encodeURIComponent($('input', e.target).value.trim())); };
   if (code) {
+    const myId = _routeId;
+    const res = $('#res');
+    if (res) res.innerHTML = '<div class="loading" style="padding:24px 0"><span class="spin"></span></div>';
     try {
       const c = await api('/certificates/' + encodeURIComponent(code));
-      $('#res').innerHTML = `<div class="ok">${ico('shield', 22)}<span><b>Certificat authentique.</b> Décerné à <b>${esc(c.learner)}</b> pour la formation « ${esc(c.title)} », le ${fdate(c.created_at)}. Formateur : ${esc(c.instructor)}.</span></div>`;
-    } catch (x) { $('#res').innerHTML = `<div class="err">${ico('info', 20)}<span>${esc(x.message)}</span></div>`; }
+      if (myId !== _routeId) return;
+      const target = $('#res');
+      if (target) target.innerHTML = `<div class="ok">${ico('shield', 22)}<span><b>Certificat authentique.</b> Décerné à <b>${esc(c.learner)}</b> pour la formation « ${esc(c.title)} », le ${fdate(c.created_at)}. Formateur : ${esc(c.instructor)}.</span></div>`;
+    } catch (x) {
+      if (myId !== _routeId) return;
+      const target = $('#res');
+      if (target) target.innerHTML = `<div class="err">${ico('info', 20)}<span>${esc(x.message)}</span></div>`;
+    }
   }
 });
 
 /* ================================================================ PAGES LÉGALES */
 on(/^\/confidentialite$/, async () => {
+  const email = S.cfg?.settings?.contact_email || 'contact@baobab-academie.bf';
   view(`<section class="banner"><div class="wrap"><h1>Politique de confidentialité</h1><p>Protection de vos données personnelles sur Baobab Académie.</p></div></section>
-  <div class="wrap sec narrow card pad">
+  <div class="wrap sec narrow"><div class="card pad legal-doc">
+    <p class="small muted">Dernière mise à jour : décembre 2026</p>
     <h3>1. Collecte des données</h3>
-    <p>Nous collectons uniquement les informations nécessaires à votre inscription et à votre suivi pédagogique : nom, e-mail, téléphone et progression dans les cours.</p>
-    <h3 class="mt2">2. Utilisation des données</h3>
-    <p>Vos données servent exclusivement à vous délivrer les formations, gérer vos certificats et valider vos paiements par Mobile Money. Elles ne sont jamais revendues.</p>
-    <h3 class="mt2">3. Sécurité</h3>
-    <p>Les mots de passe sont hachés de manière sécurisée et les communications sont chiffrées (HTTPS).</p>
-    <h3 class="mt2">4. Contact</h3>
-    <p>Pour toute question relative à vos données, contactez-nous à : <b>contact@mindgraphix.com</b>.</p>
-  </div>`, { dark: true });
+    <p>Nous collectons uniquement les informations nécessaires à votre inscription et à votre suivi pédagogique : nom, adresse e-mail, téléphone (facultatif), références de paiement Mobile Money et progression dans les cours.</p>
+    <h3 class="mt2">2. Utilisation et conservation</h3>
+    <p>Vos données servent exclusivement à délivrer les formations, générer vos certificats vérifiables et valider vos paiements. Elles ne sont jamais revendues. Elles sont conservées pendant la durée de vie de votre compte, puis supprimées sur demande ou conformément aux obligations légales.</p>
+    <h3 class="mt2">3. Cookies et sécurité</h3>
+    <p>Seuls des cookies techniques strictement nécessaires à votre session de connexion sont utilisés. Les mots de passe sont hachés de manière sécurisée et les échanges sont chiffrés via HTTPS.</p>
+    <h3 class="mt2">4. Vos droits</h3>
+    <p>Conformément à la réglementation en vigueur au Burkina Faso sur la protection des données personnelles (Commission de l'Informatique et des Libertés — CIL), vous disposez d'un droit d'accès, de rectification et de suppression de vos données.</p>
+    <h3 class="mt2">5. Contact</h3>
+    <p>Pour toute question relative à vos données, écrivez-nous à : <a href="mailto:${esc(email)}"><b>${esc(email)}</b></a>.</p>
+  </div></div>`, { dark: true });
 });
 
 on(/^\/cgu$/, async () => {
+  const email = S.cfg?.settings?.contact_email || 'contact@baobab-academie.bf';
+  const pct = 100 - (+(S.cfg?.settings?.commission_pct ?? 20));
   view(`<section class="banner"><div class="wrap"><h1>Conditions Générales d'Utilisation (CGU)</h1><p>Règles d'utilisation de la plateforme Baobab Académie.</p></div></section>
-  <div class="wrap sec narrow card pad">
+  <div class="wrap sec narrow"><div class="card pad legal-doc">
+    <p class="small muted">Dernière mise à jour : décembre 2026</p>
     <h3>1. Objet</h3>
-    <p>Baobab Académie est une plateforme burkinabè de formation en ligne permettant d'apprendre des métiers pratiques et d'interagir avec des formateurs.</p>
-    <h3 class="mt2">2. Comptes et Inscription</h3>
-    <p>L'inscription est gratuite. Chaque utilisateur s'engage à fournir des informations exactes. Les comptes formateurs font l'objet d'une validation pédagogique.</p>
+    <p>Baobab Académie est une plateforme burkinabè de formation en ligne permettant d'apprendre des métiers pratiques et de suivre sa progression avec un certificat vérifiable.</p>
+    <h3 class="mt2">2. Comptes et inscription</h3>
+    <p>L'inscription est gratuite. Chaque utilisateur s'engage à fournir des informations exactes et à garder ses identifiants confidentiels. Les comptes formateurs sont validés par notre équipe avant publication.</p>
     <h3 class="mt2">3. Propriété intellectuelle</h3>
-    <p>Les cours, vidéos et supports pédagogiques publiés sur la plateforme sont protégés. Toute reproduction non autorisée est interdite.</p>
-    <h3 class="mt2">4. Paiements</h3>
-    <p>Les paiements des formations payantes s'effectuent par Mobile Money (Orange Money, Moov Money) ou selon les modalités indiquées sur la plateforme.</p>
-  </div>`, { dark: true });
+    <p>Les cours, vidéos, quiz et supports pédagogiques publiés sur la plateforme restent protégés. Toute reproduction, revente ou redistribution sans autorisation est interdite.</p>
+    <h3 class="mt2">4. Paiements, validation et réclamations</h3>
+    <p>Les formations payantes se règlent par Mobile Money (Orange Money, Moov Money ou Coris Money). Après saisie de la référence de transaction, l'accès est ouvert dès confirmation de la réception du paiement par notre équipe. En cas d'erreur de paiement ou de litige, contactez <a href="mailto:${esc(email)}"><b>${esc(email)}</b></a> avec votre référence de transaction.</p>
+    <h3 class="mt2">5. Conditions formateurs</h3>
+    <p>Sauf accord particulier, les formateurs perçoivent ${pct} % du montant des inscriptions validées sur leurs formations, reversés par Mobile Money selon les modalités convenues dans leur espace formateur.</p>
+    <h3 class="mt2">6. Contact</h3>
+    <p>Baobab Académie — Bobo-Dioulasso, Secteur 2, Burkina Faso · <a href="mailto:${esc(email)}"><b>${esc(email)}</b></a>.</p>
+  </div></div>`, { dark: true });
 });
 
 /* ================================================================ DÉMARRAGE */

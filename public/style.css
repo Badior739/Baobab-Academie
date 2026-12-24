@@ -102,7 +102,7 @@ input[type=file]{padding:9px}
 .nav-links a.l::after{content:"";position:absolute;left:14px;right:14px;bottom:4px;height:2px;background:var(--sun);transform:scaleX(0);transform-origin:left;transition:transform .35s var(--ease)}
 .nav-links a.l:hover{text-decoration:none}.nav-links a.l:hover::after,.nav-links a.l.on::after{transform:scaleX(1)}
 .nav-search{position:relative;margin-left:8px}
-.nav-search input{width:230px;padding:9px 14px 9px 38px;border-radius:999px;background:var(--mist);border-color:transparent;font-size:.9rem;transition:width .35s var(--ease),background .2s,border-color .2s}
+.nav-search input{width:250px;padding:9px 14px 9px 38px;border-radius:999px;background:var(--mist);border-color:transparent;font-size:.9rem;transition:width .35s var(--ease),background .2s,border-color .2s}
 .nav-search input:focus{width:300px;background:#fff}
 .nav-search .i{position:absolute;left:13px;top:50%;margin-top:-8px;width:16px;height:16px;color:var(--muted);pointer-events:none}
 .burger{display:none;background:none;border:0;color:inherit;cursor:pointer;padding:6px}
@@ -536,3 +536,15 @@ tbody tr,table tr{transition:background .2s}tr:hover td{background:#fafcfa}
   body{background:#fff}main#app{padding:0!important}
   .cert{box-shadow:none}
 }
+
+/* ---------- correctifs QA pre-lancement ---------- */
+footer .legal-links{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:.9rem}
+footer .legal-links a{display:inline;padding:0}
+footer .f-mail{display:inline;padding:0;overflow-wrap:anywhere;word-break:break-word}
+.legal-doc{padding:32px;overflow-wrap:anywhere;word-break:break-word}
+.pw-wrap{position:relative;display:flex;align-items:center}
+.pw-wrap input{padding-right:68px;width:100%}
+.pw-eye{position:absolute;right:10px;background:transparent;border:0;color:var(--green);font:inherit;font-size:.82rem;font-weight:700;cursor:pointer;padding:4px 8px;border-radius:8px}
+.pw-eye:hover{background:var(--mint)}
+.fbar .chips{padding-right:16px}
+@media(max-width:600px){.legal-doc{padding:22px}}
