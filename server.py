@@ -1518,9 +1518,14 @@ class Handler(BaseHTTPRequestHandler):
         self.send_file(fpath, rel != "index.html" and not rel.endswith((".js", ".css")))
 
 
-def main():
-    db().executescript(SCHEMA)
+def initialize_database():
+    if not os.environ.get("DATABASE_URL"):
+        db().executescript(SCHEMA)
     seed()
+
+
+def main():
+    initialize_database()
     srv = ThreadingHTTPServer((HOST, PORT), Handler)
     srv.daemon_threads = True
     print(f"\n  Baobab Académie démarrée sur http://localhost:{PORT}\n  Données : {DATA}\n  Ctrl+C pour arrêter\n")
