@@ -10,10 +10,11 @@ import server
 
 
 class VercelRequestHandler(server.Handler):
-    def __init__(self, command, path, headers, body):
+    def __init__(self, command, path, headers, body, client_ip="unknown"):
         self.command = command
         self.path = path
         self.headers = headers
+        self.client_address = (client_ip or "unknown", 0)
         self.rfile = io.BytesIO(body)
         self.wfile = io.BytesIO()
         self.status = 200
@@ -57,20 +58,10 @@ def deployment_config_errors(environ=None):
     return list(dict.fromkeys(errors))
 
 
-def missing_configuration(path):
-    if not path.startswith(("/api/", "/media/")):
-        return []
-    missing = deployment_config_errors()
-    if path == "/api/upload" or path.startswith("/media/"):
-        missing.extend(name for name in ("SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY")
-                       if not os.environ.get(name))
-    return list(dict.fromkeys(missing))
-
-
 @app.api_route("/", methods=["GET", "HEAD", "POST", "PUT", "DELETE"])
 @app.api_route("/{path:path}", methods=["GET", "HEAD", "POST", "PUT", "DELETE"])
 async def dispatch(request: Request):
-    config_errors = missing_configuration(request.url.path)
+    config_errors = deployment_config_errors()
     if config_errors:
         return Response(
             content=("Deployment configuration is invalid: " + ", ".join(config_errors)).encode(),
@@ -86,11 +77,14 @@ async def dispatch(request: Request):
     if request.url.path == "/api/upload" and content_length:
         return Response(content=b"Upload files directly to Supabase Storage.", status_code=413)
     body = await request.body()
+    forwarded_for = (request.headers.get("x-forwarded-for") or "").split(",")[0].strip()
+    client_ip = forwarded_for or (request.client.host if request.client else "unknown")
     handler = VercelRequestHandler(
         request.method,
         str(request.url),
         request.headers,
         body,
+        client_ip=client_ip,
     )
 
     def process():
