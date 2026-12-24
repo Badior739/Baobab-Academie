@@ -58,6 +58,16 @@ def deployment_config_errors(environ=None):
     return list(dict.fromkeys(errors))
 
 
+def missing_configuration(path):
+    if not path.startswith(("/api/", "/media/")):
+        return []
+    missing = deployment_config_errors()
+    if path == "/api/upload" or path.startswith("/media/"):
+        missing.extend(name for name in ("SUPABASE_URL", "SUPABASE_SERVICE_ROLE_KEY")
+                       if not os.environ.get(name))
+    return list(dict.fromkeys(missing))
+
+
 @app.api_route("/", methods=["GET", "HEAD", "POST", "PUT", "DELETE"])
 @app.api_route("/{path:path}", methods=["GET", "HEAD", "POST", "PUT", "DELETE"])
 async def dispatch(request: Request):
