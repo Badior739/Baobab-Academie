@@ -298,7 +298,7 @@ on(/^\/admin\/parametres$/, async () => {
     <label class="row"><input type="checkbox" name="moderation" ${s.moderation === '1' ? 'checked' : ''}> <span><b>Modération</b> — vérifier chaque formation avant publication</span></label>
     <label>Taille maximale des vidéos (Mo)</label><input type="number" name="max_video_mb" min="1" max="5000" value="${esc(s.max_video_mb)}" style="max-width:160px">
     <h3 class="mt2">Numéros de réception des paiements</h3><p class="muted small">Affichés aux apprenants quand le mode test est désactivé.</p>
-    <div class="grid2"><div><label>Orange Money</label><input name="pay_orange" value="${esc(s.pay_orange)}" placeholder="+226 …"></div><div><label>Moov Money</label><input name="pay_moov" value="${esc(s.pay_moov)}"></div><div><label>Coris Money</label><input name="pay_coris" value="${esc(s.pay_coris)}"></div></div>
+    <div class="grid2"><div><label>Orange Money</label><input name="pay_orange" value="${esc(s.pay_orange)}" placeholder="+226 …"></div><div><label>Moov Money</label><input name="pay_moov" value="${esc(s.pay_moov)}"></div><div><label>Wave</label><input name="pay_wave" value="${esc(s.pay_wave)}" placeholder="+226 …"></div></div>
     <div id="e"></div><button class="btn lg mt">Enregistrer</button></form>`, b);
   $('#f').onsubmit = e => {
     e.preventDefault(); const f = e.target, body = {};

@@ -50,7 +50,7 @@ const stars = (r, n) => {
 };
 const ST = { brouillon: ['Brouillon', 'grey'], en_attente: ['En attente', 'gold'], publie: ['Publiée', ''], refuse: ['Refusée', 'red'], valide: ['Validé', ''], actif: ['Actif', ''], suspendu: ['Suspendu', 'red'] };
 const badge = s => { const [t, c] = ST[s] || [s, 'grey']; return `<span class="badge ${c}">${t}</span>`; };
-const METHODS = { orange: 'Orange Money', moov: 'Moov Money', coris: 'Coris Money', test: 'Paiement test', gratuit: 'Gratuit' };
+const METHODS = { orange: 'Orange Money', moov: 'Moov Money', wave: 'Wave', test: 'Paiement test', gratuit: 'Gratuit' };
 const shortCat = n => String(n).split(/\s*&\s*/)[0];
 
 function md(t) {
@@ -240,7 +240,7 @@ function faqHTML(kind = 'learner') {
   const pct = 100 - (+S.cfg.settings.commission_pct);
   if (kind === 'instructor') {
     const items = [
-      ['Combien vais-je gagner sur chaque vente ?', `Vous conservez ${pct} % du prix de vente de chaque inscription validée. Les reversements sont effectués par Mobile Money (Orange Money, Moov Money ou Coris Money).`],
+      ['Combien vais-je gagner sur chaque vente ?', `Vous conservez ${pct} % du prix de vente de chaque inscription validée. Les reversements sont effectués par Mobile Money (Orange Money, Moov Money ou Wave).`],
       ['Comment sont validés les comptes formateurs ?', 'Après votre inscription, notre équipe vérifie votre profil avant l\'ouverture de la publication pour garantir des cours pratiques et sérieux aux apprenants.'],
       ['Quels formats de cours puis-je ajouter ?', 'Vous pouvez structurer votre formation en sections et leçons : vidéos (YouTube, Vimeo ou fichier), fiches texte, documents PDF et quiz final pour délivrer le certificat.'],
       ['Combien coûte la mise en ligne d\'une formation ?', 'La création et l\'hébergement de votre formation sont gratuits. La plateforme prélève uniquement sa commission lors d\'une vente effective.']
@@ -248,7 +248,7 @@ function faqHTML(kind = 'learner') {
     return `<div class="faq">${items.map(([q, a], i) => `<div class="fq ${i === 0 ? 'open' : ''}" data-r data-rd="${i * 60}"><button aria-expanded="${i === 0}">${q}${ico('down', 20)}</button><div class="a"><div><p>${a}</p></div></div></div>`).join('')}</div>`;
   }
   const items = [
-    ['Comment payer une formation ?', 'Par Orange Money, Moov Money ou Coris Money. Vous envoyez le montant, saisissez la référence reçue par SMS, et votre accès s\'ouvre dès que le paiement est confirmé. Les formations gratuites s\'ouvrent immédiatement.'],
+    ['Comment payer une formation ?', 'Par Orange Money, Moov Money ou Wave. Vous envoyez le montant, saisissez la référence reçue par SMS, et votre accès s\'ouvre dès que le paiement est confirmé. Les formations gratuites s\'ouvrent immédiatement.'],
     ['Puis-je suivre les cours sur mon téléphone ?', 'Oui. Le site est conçu pour le téléphone : les leçons en texte se chargent vite et les vidéos s\'adaptent à votre écran.'],
     ['Combien de temps l\'accès dure-t-il ?', 'Sans limite. Une fois inscrit, vous retrouvez la formation quand vous voulez, et vous reprenez là où vous vous êtes arrêté.'],
     ['Comment obtenir mon certificat ?', 'Terminez toutes les leçons et réussissez le quiz final s\'il y en a un. Le certificat s\'ouvre alors avec un code que n\'importe qui peut vérifier sur le site.'],
@@ -266,7 +266,7 @@ function processHTML() {
   const th = (k, p) => `<span class="th" style="${patBG(k, p, 32)}"></span>`;
   const panes = [
     `<div class="mock"><div class="mock-h"><i></i><i></i><i></i></div><div class="mock-b">${[['check', 0], ['chevron', 1], ['diamond', 3]].map(([k, p]) => `<div class="mrow">${th(k, p)}<div style="flex:1"><div class="ln"></div><div class="ln s"></div></div><span class="badge">Voir</span></div>`).join('')}</div></div>`,
-    `<div class="mock"><div class="mock-h"><i></i><i></i><i></i></div><div class="mock-b"><b>Choisissez votre moyen de paiement</b><div class="mpay"><div class="on">Orange Money</div><div>Moov Money</div><div>Coris Money</div></div><div class="ln" style="height:42px;border-radius:12px;background:#f1f4f1"></div><div class="btn gold block">J'ai payé</div></div></div>`,
+    `<div class="mock"><div class="mock-h"><i></i><i></i><i></i></div><div class="mock-b"><b>Choisissez votre moyen de paiement</b><div class="mpay"><div class="on">Orange Money</div><div>Moov Money</div><div>Wave</div></div><div class="ln" style="height:42px;border-radius:12px;background:#f1f4f1"></div><div class="btn gold block">J'ai payé</div></div></div>`,
     `<div class="mock"><div class="mock-h"><i></i><i></i><i></i></div><div class="mock-b"><div class="video" style="border-radius:14px;${patBG('stripes', 0, 48)}"><span style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center"><span class="ci" style="width:64px;height:64px;border-radius:50%;background:#fff;color:var(--forest);display:flex;align-items:center;justify-content:center">${ico('play', 28)}</span></span></div><div class="mprog"><i></i></div><div class="small muted">Progression : 68 %</div></div></div>`,
     `<div class="mock"><div class="mock-b"><div class="mcert">${ico('award', 34)}<b>Certificat de réussite</b><div class="small muted">Code vérifiable en ligne</div><div class="ln" style="width:60%;margin:12px auto 0;height:9px;border-radius:5px;background:#e4eae6"></div></div></div></div>`];
   return `<section class="proc" id="proc"><div class="proc-in">
@@ -329,7 +329,7 @@ on(/^\/$/, async () => {
   <section class="sec"><div class="wrap why">
     <div class="why-l" data-r><h2>Des formations qui servent dès le lendemain</h2><p>Pas de théorie qui ne mène nulle part. Chaque cours part du terrain, de l'atelier, de la cuisine ou de la boutique, et vous laisse un savoir-faire que vous pouvez utiliser tout de suite.</p><a class="btn dark mt" href="#/catalogue">Explorer les formations</a></div>
     <div class="why-rows">
-      ${[['hammer', 'Des gestes avant la théorie', 'Chaque formation est construite par un praticien : des exemples réels, des étapes claires, des erreurs à éviter.'], ['phone', 'Pensé pour le téléphone', 'Des leçons légères qui se chargent vite, même avec une connexion modeste. Reprenez là où vous en étiez.'], ['card', 'Payez par Mobile Money', 'Orange Money, Moov Money ou Coris Money. Aucune carte bancaire nécessaire.'], ['award', 'Un certificat qui se vérifie', 'Chaque certificat porte un code que n\'importe quel employeur ou client peut contrôler en ligne.']].map(([ic, t, p], i) => `<div class="why-row" data-spot data-r data-rd="${i * 80}"><span class="ic">${ico(ic === 'hammer' ? 'square' : ic, 26)}</span><div><h3>${t}</h3><p>${p}</p></div></div>`).join('')}
+      ${[['hammer', 'Des gestes avant la théorie', 'Chaque formation est construite par un praticien : des exemples réels, des étapes claires, des erreurs à éviter.'], ['phone', 'Pensé pour le téléphone', 'Des leçons légères qui se chargent vite, même avec une connexion modeste. Reprenez là où vous en étiez.'], ['card', 'Payez par Mobile Money', 'Orange Money, Moov Money ou Wave. Aucune carte bancaire nécessaire.'], ['award', 'Un certificat qui se vérifie', 'Chaque certificat porte un code que n\'importe quel employeur ou client peut contrôler en ligne.']].map(([ic, t, p], i) => `<div class="why-row" data-spot data-r data-rd="${i * 80}"><span class="ic">${ico(ic === 'hammer' ? 'square' : ic, 26)}</span><div><h3>${t}</h3><p>${p}</p></div></div>`).join('')}
     </div></div></section>
 
   <section class="sec" style="padding-top:0"><div class="wrap">
@@ -487,7 +487,7 @@ function enrollFlow(c) {
     $('#go').onclick = e => busy(e.currentTarget, () => doEnroll(c, { method: 'test' }));
     return;
   }
-  const opts = [['orange', 'Orange Money', s.pay_orange], ['moov', 'Moov Money', s.pay_moov], ['coris', 'Coris Money', s.pay_coris]].filter(o => o[2]);
+  const opts = [['orange', 'Orange Money', s.pay_orange], ['moov', 'Moov Money', s.pay_moov], ['wave', 'Wave', s.pay_wave]].filter(o => o[2]);
   if (!opts.length) { modal(`<h3>Paiement indisponible</h3><p>Les moyens de paiement ne sont pas encore configurés. Merci de contacter l'administration.</p><div class="right"><button class="btn" onclick="closeModal()">Fermer</button></div>`); return; }
   modal(`<h3>Payer ${fcfa(c.price)}</h3>
     <p class="muted small">Choisissez votre moyen de paiement, envoyez le montant au numéro indiqué, puis saisissez la référence reçue par SMS.</p>
@@ -602,7 +602,7 @@ on(/^\/cgu$/, async () => {
     <h3 class="mt2">3. Propriété intellectuelle</h3>
     <p>Les cours, vidéos, quiz et supports pédagogiques publiés sur la plateforme restent protégés. Toute reproduction, revente ou redistribution sans autorisation est interdite.</p>
     <h3 class="mt2">4. Paiements, validation et réclamations</h3>
-    <p>Les formations payantes se règlent par Mobile Money (Orange Money, Moov Money ou Coris Money). Après saisie de la référence de transaction, l'accès est ouvert dès confirmation de la réception du paiement par notre équipe. En cas d'erreur de paiement ou de litige, contactez <a href="mailto:${esc(email)}"><b>${esc(email)}</b></a> avec votre référence de transaction.</p>
+    <p>Les formations payantes se règlent par Mobile Money (Orange Money, Moov Money ou Wave). Après saisie de la référence de transaction, l'accès est ouvert dès confirmation de la réception du paiement par notre équipe. En cas d'erreur de paiement ou de litige, contactez <a href="mailto:${esc(email)}"><b>${esc(email)}</b></a> avec votre référence de transaction.</p>
     <h3 class="mt2">5. Conditions formateurs</h3>
     <p>Sauf accord particulier, les formateurs perçoivent ${pct} % du montant des inscriptions validées sur leurs formations, reversés par Mobile Money selon les modalités convenues dans leur espace formateur.</p>
     <h3 class="mt2">6. Contact</h3>

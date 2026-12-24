@@ -91,11 +91,11 @@ DEFAULT_SETTINGS = {
     "max_video_mb": "500",
     "pay_orange": "+226 70 00 00 00", # Numéro Orange Money officiel
     "pay_moov": "+226 60 00 00 00",   # Numéro Moov Money officiel
-    "pay_coris": "",              # Numéro Coris Money
+    "pay_wave": "",               # Numéro Wave
     "contact_email": "contact@mindgraphix.com",
     "contact_phone": "+226 70 00 00 00",
 }
-PUBLIC_SETTINGS = ["platform_name", "commission_pct", "mode_test", "pay_orange", "pay_moov", "pay_coris",
+PUBLIC_SETTINGS = ["platform_name", "commission_pct", "mode_test", "pay_orange", "pay_moov", "pay_wave",
                    "contact_email", "contact_phone", "max_video_mb"]
 
 _local = threading.local()
@@ -548,10 +548,18 @@ def api_enroll(ctx, cid):
     elif setting("mode_test") == "1":
         status, method = "valide", method or "test"
     else:
-        if method not in ("orange", "moov", "coris"):
+        if method not in ("orange", "moov", "wave"):
             bad("Choisissez un moyen de paiement")
+        ref = ref.strip()
         if len(ref) < 4:
             bad("Saisissez la référence de la transaction reçue par SMS")
+        dup = q1(
+            "SELECT id FROM enrollments WHERE UPPER(TRIM(reference))=UPPER(?) AND status IN ('en_attente','valide')"
+            + (" AND id<>?" if old else ""),
+            (ref, old["id"]) if old else (ref,),
+        )
+        if dup:
+            bad("Cette référence de transaction a déjà été utilisée. Vérifiez le SMS ou contactez le support.")
         status = "en_attente"
     if old:
         ex("UPDATE enrollments SET status=?,amount=?,commission_pct=?,method=?,reference=?,created_at=? WHERE id=?",

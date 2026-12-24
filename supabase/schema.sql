@@ -164,12 +164,12 @@ ON CONFLICT(name) DO NOTHING;
 INSERT INTO settings(key, value) VALUES
   ('platform_name', 'Baobab Académie'),
   ('commission_pct', '20'),
-  ('mode_test', '0'),
+  ('mode_test', '1'),
   ('moderation', '1'),
   ('max_video_mb', '500'),
   ('pay_orange', ''),
   ('pay_moov', ''),
-  ('pay_coris', ''),
+  ('pay_wave', ''),
   ('contact_email', 'contact@baobab-academie.bf'),
   ('contact_phone', '')
 ON CONFLICT(key) DO NOTHING;
