@@ -1021,8 +1021,11 @@ def api_upload(ctx):
                       + "?token=" + urllib.parse.quote(token, safe=""))
         return {"directUpload": True, "uploadUrl": upload_url, "filename": fname,
                 "url": "/media/" + fname, "name": orig, "size": length}
+    if os.environ.get("VERCEL") == "1":
+        bad("Téléversement direct désactivé sur cet hébergement. Choisissez une couleur ou collez un lien d'image (https://… ou /covers/…).", 400)
     if ctx.query.get("size"):
         return {"directUpload": False}
+    os.makedirs(UPLOADS, exist_ok=True)
     length = int(ctx.h.headers.get("Content-Length") or 0)
     if length <= 0:
         bad("Fichier vide")
@@ -1064,6 +1067,47 @@ def media_allowed(user, fname):
         if q1("SELECT 1 FROM enrollments WHERE user_id=? AND course_id=? AND status='valide'", (user["id"], r["course_id"])):
             return True
     return False
+
+
+
+# === IMGBB COVER UPLOAD ===
+@route("POST", "/api/upload/imgbb", ("formateur", "admin"))
+def api_upload_imgbb(ctx):
+    import base64
+    key = os.environ.get("IMGBB_API_KEY", "").strip()
+    if not key:
+        bad("IMGBB_API_KEY non configurée sur le serveur.", 400)
+    raw_b64 = (ctx.body.get("image") or "").strip()
+    if raw_b64.startswith("data:") and "," in raw_b64:
+        raw_b64 = raw_b64.split(",", 1)[1].strip()
+    if not raw_b64:
+        bad("Aucune image reçue.")
+    try:
+        decoded = base64.b64decode(raw_b64, validate=True)
+    except Exception:
+        bad("Format d'image base64 invalide.")
+    if len(decoded) <= 0 or len(decoded) > 1_450_000:
+        bad("Image trop lourde (max 1,4 Mo). Compressez-la en WebP ou JPG.", 413)
+    name = re.sub(r"[^a-zA-Z0-9_-]", "_", (ctx.s("name", "cover", 60).rsplit(".", 1)[0] or "cover"))[:40]
+    payload = urllib.parse.urlencode({"key": key, "image": raw_b64, "name": name}).encode("utf-8")
+    req = urllib.request.Request(
+        "https://api.imgbb.com/1/upload",
+        data=payload,
+        headers={"Content-Type": "application/x-www-form-urlencoded", "Accept": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError:
+        bad("ImgBB a refusé l'envoi de l'image. Vérifiez IMGBB_API_KEY ou le format.", 502)
+    except Exception:
+        bad("Impossible de joindre ImgBB pour le moment. Réessayez.", 502)
+    info = data.get("data") or {}
+    url = info.get("url") or info.get("display_url") or ""
+    if not data.get("success") or not url:
+        bad("ImgBB n'a pas retourné d'URL d'image valide.", 502)
+    return {"url": url, "thumb": (info.get("thumb") or {}).get("url", ""), "name": name}
 
 
 # ---------------------------------------------------------------- API : administration

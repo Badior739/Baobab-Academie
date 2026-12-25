@@ -82,15 +82,32 @@ function tabInfos(T, c, isNew) {
     <label>Description *</label><textarea name="description" style="min-height:160px" placeholder="Présentez la formation, à qui elle s'adresse, ce qu'il faut avoir…">${esc(c.description)}</textarea>
     <label>Ce que les apprenants vont apprendre (un point par ligne)</label><textarea name="objectives" placeholder="Choisir le bon tissu&#10;Prendre des mesures&#10;Coudre une robe">${esc(c.objectives)}</textarea>
     <label>Image de couverture</label>
-    <div class="row"><div id="cv" style="width:200px">${coverHTML(c)}</div><div><label class="btn ghost sm" style="margin:0">Téléverser une image<input type="file" id="img" accept="image/*" style="display:none"></label><div class="hint">Ou choisissez une couleur :</div><div class="swatches" id="sw">${COLORS()}</div></div></div>
-    <input type="hidden" name="cover_color" value="${c.cover_color}"><input type="hidden" name="cover_url" value="${esc(c.cover_url)}">
+    <div class="row"><div id="cv" style="width:200px">${coverHTML(c)}</div><div style="flex:1;min-width:220px"><label style="margin-top:0" class="small muted">Lien d'image (rempli automatiquement après téléversement)</label><input type="text" name="cover_url" value="${esc(c.cover_url)}" placeholder="https://… ou /covers/ma-formation.webp"><div class="row mt" style="gap:8px;flex-wrap:wrap"><label class="btn ghost sm" style="margin:0">Téléverser une image (max 1,4 Mo)<input type="file" id="img" accept="image/*" style="display:none"></label><span class="hint">Ou choisissez une couleur :</span></div><div class="swatches" id="sw">${COLORS()}</div></div></div>
+    <input type="hidden" name="cover_color" value="${c.cover_color}">
     <div id="e"></div>
     <div class="row mt2">${!isNew && c.status !== 'publie' ? '<button type="button" class="btn red sm" id="del">Supprimer</button>' : ''}<span class="grow"></span><button class="btn lg">${isNew ? 'Créer et ajouter le programme' : 'Enregistrer'}</button></div></form>`;
   const f = $('#f');
   const preview = () => { c.cover_color = +f.cover_color.value; c.cover_url = f.cover_url.value; c.category_icon = (cats.find(k => k.id === +f.category_id.value) || {}).icon; $('#cv').innerHTML = coverHTML(c); $$('.sw').forEach(s => s.classList.toggle('on', +s.dataset.c === c.cover_color && !c.cover_url)); };
   $$('.sw').forEach(s => s.onclick = () => { f.cover_color.value = s.dataset.c; f.cover_url.value = ''; preview(); });
-  f.category_id.onchange = preview; preview();
-  $('#img').onchange = async e => { const file = e.target.files[0]; if (!file) return; try { const r = await uploadFile(file, 'image'); f.cover_url.value = r.url; preview(); } catch (x) { toast(x.message, 'err'); } };
+  f.category_id.onchange = preview; f.cover_url.oninput = preview; preview();
+  $('#img').onchange = async e => {
+    const file = e.target.files[0]; if (!file) return;
+    if (!file.type || !file.type.startsWith('image/')) { toast('Choisissez un fichier image (JPG, PNG ou WebP).', 'err'); e.target.value = ''; return; }
+    if (file.size > 1_400_000) { toast('Image trop lourde (max 1,4 Mo). Compressez-la en WebP ou JPG.', 'err'); e.target.value = ''; return; }
+    toast('Envoi de l\'image en cours…');
+    try {
+      const dataUrl = await new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = () => rej(new Error('Lecture du fichier impossible')); fr.readAsDataURL(file); });
+      const b64 = String(dataUrl).split(',')[1] || '';
+      const r = await api('/upload/imgbb', { method: 'POST', body: { image: b64, name: file.name } });
+      f.cover_url.value = r.url;
+      preview();
+      toast('Image téléversée avec succès', 'ok');
+    } catch (x) {
+      toast(x.message || 'Échec du téléversement', 'err');
+    } finally {
+      e.target.value = '';
+    }
+  };
   f.onsubmit = e => {
     e.preventDefault();
     busy($('button.lg', f), async () => {
