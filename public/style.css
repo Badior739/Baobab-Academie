@@ -572,3 +572,39 @@ footer .f-mail{display:inline;padding:0;overflow-wrap:anywhere;word-break:break-
 /* Cartes de domaine : meilleur contraste du texte blanc */
 .tile::after{content:"";position:absolute;inset:0;background:linear-gradient(180deg,rgba(10,42,32,.18) 0%,rgba(10,42,32,.66) 100%);pointer-events:none;z-index:0}
 .tile b,.tile .cnt,.tile .ic,.tile .go{position:relative;z-index:1}
+
+/* === BATCH 7 COURSE PAGE CSS === */
+/* Notification discrète de chargement initial (ne recouvre plus le header) */
+.boot-status{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);z-index:90;background:var(--forest);color:#fff;padding:10px 18px;border-radius:999px;font-size:.86rem;font-weight:600;box-shadow:0 16px 40px -12px rgba(0,0,0,.45);border:1px solid rgba(255,255,255,.16);pointer-events:none}
+
+/* Carte d'achat : aperçu gratuit cliquable directement sur la couverture */
+.aside-prev{position:relative;overflow:hidden;border-radius:18px 18px 0 0}
+.aside-prev.has-prev{cursor:pointer}
+.prev-ov{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;background:rgba(10,42,32,.36);color:#fff;font-weight:700;font-size:.92rem;transition:background .25s var(--ease)}
+.aside-prev.has-prev:hover .prev-ov{background:rgba(10,42,32,.52)}
+.prev-play{width:54px;height:54px;border-radius:50%;background:var(--sun);color:var(--forest);display:flex;align-items:center;justify-content:center;box-shadow:0 12px 28px -8px rgba(0,0,0,.55);transition:transform .25s var(--ease)}
+.aside-prev.has-prev:hover .prev-play{transform:scale(1.08)}
+.pay-mini{margin:10px 0 2px;padding:8px 10px;border-radius:10px;background:var(--mist);font-size:.8rem;color:var(--muted);text-align:center}
+
+/* Encadré Ce que vous allez apprendre + Prérequis / Public cible */
+.learn-box{background:#fff;border:1px solid var(--line);border-radius:18px;padding:24px 26px;margin-bottom:22px}
+.learn-box h2{margin-top:0;margin-bottom:16px}
+.learn-box .objs{margin-bottom:0}
+.req-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:24px}
+.req-card{background:#fff;border:1px solid var(--line);border-radius:16px;padding:18px 20px}
+.req-card h3{display:flex;align-items:center;gap:8px;font-size:1rem;margin:0 0 10px;color:var(--forest)}
+.req-card p,.req-card li{font-size:.92rem;color:#2c3c35;margin:0 0 6px}
+.req-card ul{margin:0;padding-left:18px}
+@media(max-width:720px){.req-grid{grid-template-columns:1fr}}
+
+/* Programme : meta + tout déplier */
+.prog-meta{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:12px;color:var(--muted);font-size:.88rem}
+
+/* Histogramme des avis avec pourcentages */
+.rbars{display:flex;flex-direction:column;gap:8px;justify-content:center}
+.rbar .rpct{min-width:42px;text-align:right;font-size:.82rem;color:var(--muted);font-weight:600}
+
+/* Mini-aperçu du certificat */
+.cert-preview{background:linear-gradient(135deg,#ffffff 0%,#f6f8f4 100%);border:2px solid var(--sun);border-radius:18px;padding:24px 26px;position:relative;overflow:hidden;box-shadow:0 18px 40px -28px rgba(10,42,32,.35)}
+.cert-top{display:flex;align-items:center;gap:9px;font-size:.78rem;font-weight:800;letter-spacing:.08em;color:var(--green);margin-bottom:10px}
+.cert-title{font-family:var(--ff-d);font-size:1.38rem;line-height:1.2;color:var(--forest)}
