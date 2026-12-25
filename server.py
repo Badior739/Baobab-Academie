@@ -1108,11 +1108,27 @@ def api_a_user_upd(ctx, uid):
     if not u:
         bad("Utilisateur introuvable", 404)
     role, status = ctx.s("role", u["role"]), ctx.s("status", u["status"])
+    name = ctx.s("name", u["name"], maxlen=100) or u["name"]
+    email = (ctx.s("email", u["email"], maxlen=150) or u["email"]).lower()
+    phone = ctx.s("phone", u["phone"] or "", maxlen=30)
+    new_pw = ctx.s("password", "", maxlen=200)
     if role not in ("apprenant", "formateur", "admin") or status not in ("actif", "suspendu", "en_attente"):
         bad("Valeur invalide")
+    if not EMAIL_RE.match(email):
+        bad("Adresse e-mail invalide")
+    if email != u["email"].lower() and q1("SELECT 1 FROM users WHERE LOWER(email)=LOWER(?) AND id<>?", (email, u["id"])):
+        bad("Cette adresse e-mail est déjà utilisée", 409)
     if u["id"] == ctx.user["id"] and (role != "admin" or status != "actif"):
         bad("Vous ne pouvez pas modifier votre propre accès administrateur")
-    ex("UPDATE users SET role=?,status=? WHERE id=?", (role, status, u["id"]))
+    if new_pw:
+        if len(new_pw) < 6:
+            bad("Le mot de passe doit contenir au moins 6 caractères")
+        h, salt = hash_pw(new_pw)
+        ex("UPDATE users SET name=?,email=?,phone=?,role=?,status=?,pw_hash=?,pw_salt=? WHERE id=?",
+           (name, email, phone, role, status, h, salt, u["id"]))
+    else:
+        ex("UPDATE users SET name=?,email=?,phone=?,role=?,status=? WHERE id=?",
+           (name, email, phone, role, status, u["id"]))
     if status == "suspendu":
         ex("DELETE FROM sessions WHERE user_id=?", (u["id"],))
     return {"ok": True}
@@ -1157,9 +1173,15 @@ def api_a_course_decision(ctx, cid):
 
 @route("GET", "/api/admin/payments", "admin")
 def api_a_payments(ctx):
-    where, args = "", ()
+    conds, args = [], []
     if ctx.query.get("status"):
-        where, args = " WHERE e.status=?", (ctx.query["status"],)
+        conds.append("e.status=?")
+        args.append(ctx.query["status"])
+    qs = ctx.query.get("q", "").strip()
+    if qs:
+        conds.append("(LOWER(u.name) LIKE LOWER(?) OR LOWER(e.reference) LIKE LOWER(?) OR LOWER(c.title) LIKE LOWER(?))")
+        args += [f"%{qs}%"] * 3
+    where = (" WHERE " + " AND ".join(conds)) if conds else ""
     return {"payments": q("SELECT e.id,e.status,e.amount,e.method,e.reference,e.created_at,e.commission_pct,u.name AS learner,u.phone,"
                           "c.title,i.name AS instructor FROM enrollments e JOIN users u ON u.id=e.user_id JOIN courses c ON c.id=e.course_id "
                           "JOIN users i ON i.id=c.instructor_id" + where +
@@ -1235,7 +1257,7 @@ def api_a_payouts(ctx):
         r["paid"] = q1("SELECT COALESCE(SUM(amount),0) n FROM payouts WHERE instructor_id=?", (r["id"],))["n"]
         r["balance"] = r["net"] - r["paid"]
     return {"instructors": rows,
-            "history": q("SELECT p.amount,p.note,p.created_at,u.name FROM payouts p JOIN users u ON u.id=p.instructor_id ORDER BY p.id DESC LIMIT 50")}
+            "history": q("SELECT p.id,p.amount,p.note,p.created_at,u.name FROM payouts p JOIN users u ON u.id=p.instructor_id ORDER BY p.id DESC LIMIT 50")}
 
 
 @route("POST", "/api/admin/payouts", "admin")
@@ -1244,6 +1266,89 @@ def api_a_payout_add(ctx):
     if amount <= 0 or not q1("SELECT 1 FROM users WHERE id=?", (iid,)):
         bad("Montant ou formateur invalide")
     ex("INSERT INTO payouts(instructor_id,amount,note,created_at) VALUES(?,?,?,?)", (iid, amount, ctx.s("note", maxlen=200), now()))
+    return {"ok": True}
+
+
+
+# === BATCH 8 ADMIN CRUD ===
+@route("DELETE", r"/api/admin/users/(\d+)", "admin")
+def api_a_user_del(ctx, uid):
+    uid = int(uid)
+    u = q1("SELECT id,role FROM users WHERE id=?", (uid,))
+    if not u:
+        bad("Utilisateur introuvable", 404)
+    if u["id"] == ctx.user["id"]:
+        bad("Vous ne pouvez pas supprimer votre propre compte administrateur")
+    if q1("SELECT 1 FROM courses WHERE instructor_id=?", (uid,)):
+        bad("Impossible : ce compte possède encore des formations. Réaffectez-les ou supprimez-les d'abord.")
+    ex("DELETE FROM users WHERE id=?", (uid,))
+    return {"ok": True}
+
+
+@route("DELETE", r"/api/admin/courses/(\d+)", "admin")
+def api_a_course_del(ctx, cid):
+    cid = int(cid)
+    c = q1("SELECT id FROM courses WHERE id=?", (cid,))
+    if not c:
+        bad("Formation introuvable", 404)
+    force = ctx.query.get("force") == "1"
+    if not force and q1("SELECT 1 FROM enrollments WHERE course_id=? AND status='valide'", (cid,)):
+        bad("Des apprenants sont inscrits à cette formation. Dépubliez-la ou utilisez la suppression forcée.")
+    ex("DELETE FROM courses WHERE id=?", (cid,))
+    return {"ok": True}
+
+
+@route("DELETE", r"/api/admin/payments/(\d+)", "admin")
+def api_a_pay_del(ctx, eid):
+    eid = int(eid)
+    e = q1("SELECT id FROM enrollments WHERE id=?", (eid,))
+    if not e:
+        bad("Paiement introuvable", 404)
+    ex("DELETE FROM enrollments WHERE id=?", (eid,))
+    return {"ok": True}
+
+
+@route("DELETE", r"/api/admin/payouts/(\d+)", "admin")
+def api_a_payout_del(ctx, pid):
+    pid = int(pid)
+    p = q1("SELECT id FROM payouts WHERE id=?", (pid,))
+    if not p:
+        bad("Reversement introuvable", 404)
+    ex("DELETE FROM payouts WHERE id=?", (pid,))
+    return {"ok": True}
+
+
+@route("GET", "/api/admin/reviews", "admin")
+def api_a_reviews(ctx):
+    return {"reviews": q(
+        "SELECT r.user_id, r.course_id, r.rating, r.comment, r.created_at, "
+        "u.name AS learner, c.title AS course_title "
+        "FROM reviews r JOIN users u ON u.id=r.user_id JOIN courses c ON c.id=r.course_id "
+        "ORDER BY r.created_at DESC LIMIT 300"
+    )}
+
+
+@route("DELETE", r"/api/admin/reviews/(\d+)/(\d+)", "admin")
+def api_a_review_del(ctx, uid, cid):
+    ex("DELETE FROM reviews WHERE user_id=? AND course_id=?", (int(uid), int(cid)))
+    return {"ok": True}
+
+
+@route("GET", "/api/admin/certificates", "admin")
+def api_a_certs(ctx):
+    return {"certificates": q(
+        "SELECT ct.code, ct.created_at, u.name AS learner, u.email, c.title AS course_title, c.id AS course_id "
+        "FROM certificates ct JOIN users u ON u.id=ct.user_id JOIN courses c ON c.id=ct.course_id "
+        "ORDER BY ct.created_at DESC LIMIT 300"
+    )}
+
+
+@route("DELETE", r"/api/admin/certificates/([A-Za-z0-9-]+)", "admin")
+def api_a_cert_del(ctx, code):
+    c = q1("SELECT code FROM certificates WHERE UPPER(code)=UPPER(?)", (code,))
+    if not c:
+        bad("Certificat introuvable", 404)
+    ex("DELETE FROM certificates WHERE code=?", (c["code"],))
     return {"ok": True}
 
 

@@ -3,7 +3,7 @@
 
 function dashLayout(kind, active, inner, badges = {}) {
   const items = kind === 'admin'
-    ? [['', 'dash', 'Tableau de bord'], ['cours', 'cap', 'Formations', badges.courses], ['paiements', 'card', 'Paiements', badges.payments], ['utilisateurs', 'users', 'Utilisateurs', badges.instructors], ['categories', 'folder', 'Catégories'], ['reversements', 'cash', 'Reversements'], ['parametres', 'gear', 'Paramètres']]
+    ? [['', 'dash', 'Tableau de bord'], ['cours', 'cap', 'Formations', badges.courses], ['paiements', 'card', 'Paiements', badges.payments], ['utilisateurs', 'users', 'Utilisateurs', badges.instructors], ['avis', 'star', 'Avis'], ['certificats', 'award', 'Certificats'], ['categories', 'folder', 'Catégories'], ['reversements', 'cash', 'Reversements'], ['parametres', 'gear', 'Paramètres']]
     : [['', 'dash', 'Tableau de bord'], ['cours/nouveau', 'plus', 'Nouvelle formation'], ['revenus', 'cash', 'Mes revenus']];
   const base = kind === 'admin' ? '#/admin' : '#/formateur';
   view(`<div class="wrap"><div class="dash"><nav class="side">${items.map(([p, ic, t, b]) => `<a href="${base}${p ? '/' + p : ''}" class="${active === p ? 'on' : ''}">${ico(ic, 19)}<span>${t}</span>${b ? `<span class="tag">${b}</span>` : ''}</a>`).join('')}</nav><div style="min-width:0">${inner}</div></div></div>`, { page: 'dash' });
@@ -232,23 +232,31 @@ on(/^\/admin\/cours$/, async (_, qy) => {
   dashLayout('admin', 'cours', `<h1>Formations</h1>
     <div class="row mb">${[['', 'Toutes'], ['en_attente', 'À valider'], ['publie', 'Publiées'], ['brouillon', 'Brouillons'], ['refuse', 'Refusées']].map(([k, t]) => `<a class="btn sm ${(qy.status || '') === k ? '' : 'ghost'}" href="#/admin/cours${k ? '?status=' + k : ''}">${t}</a>`).join('')}</div>
     ${courses.length ? `<div class="card tablewrap"><table><tr><th>Formation</th><th>Formateur</th><th>Prix</th><th>Statut</th><th>Actions</th></tr>${courses.map(c => `<tr><td><a href="#/cours/${c.id}"><b>${esc(c.title)}</b></a><div class="small muted">${esc(c.category_name)} · ${c.lessons_count} leçons</div></td><td>${esc(c.instructor_name)}</td><td>${fcfa(c.price)}</td><td>${badge(c.status)}</td>
-      <td><div class="row" style="gap:6px">${c.status !== 'publie' ? `<button class="btn sm" data-d="publier:${c.id}">Publier</button>` : `<button class="btn sm ghost" data-d="depublier:${c.id}">Dépublier</button>`}${c.status === 'en_attente' ? `<button class="btn sm red" data-d="refuser:${c.id}">Refuser</button>` : ''}</div></td></tr>`).join('')}</table></div>` : '<div class="card empty">Aucune formation dans cette catégorie.</div>'}`, b);
+      <td><div class="row" style="gap:6px;flex-wrap:wrap"><a class="btn sm ghost" href="#/formateur/cours/${c.id}">Éditer</a>${c.status !== 'publie' ? `<button class="btn sm" data-d="publier:${c.id}">Publier</button>` : `<button class="btn sm ghost" data-d="depublier:${c.id}">Dépublier</button>`}${c.status === 'en_attente' ? `<button class="btn sm red" data-d="refuser:${c.id}">Refuser</button>` : ''}<button class="btn sm red" data-cdel="${c.id}">Supprimer</button></div></td></tr>`).join('')}</table></div>` : '<div class="card empty">Aucune formation dans cette catégorie.</div>'}`, b);
   $$('[data-d]').forEach(btn => btn.onclick = async () => {
     const [decision, id] = btn.dataset.d.split(':'); let note = '';
     if (decision === 'refuser') { note = prompt('Motif du refus (visible par le formateur) :') || ''; if (!note) return; }
     try { await api(`/admin/courses/${id}/decision`, { method: 'POST', body: { decision, note } }); toast('Mis à jour', 'ok'); route(); } catch (x) { toast(x.message, 'err'); }
   });
+  $$('[data-cdel]').forEach(btn => btn.onclick = async () => {
+    const id = btn.dataset.cdel;
+    if (!confirm('Supprimer définitivement cette formation et son programme ?')) return;
+    try { await api('/admin/courses/' + id, { method: 'DELETE' }); toast('Formation supprimée', 'ok'); route(); } catch (x) { toast(x.message, 'err'); }
+  });
 });
 
 on(/^\/admin\/paiements$/, async (_, qy) => {
   if (!need('admin')) return;
-  const [{ payments }, { b }] = await Promise.all([api('/admin/payments' + (qy.status ? '?status=' + qy.status : '')), adminBadges()]);
+  const pq = new URLSearchParams(); if (qy.status) pq.set('status', qy.status); if (qy.q) pq.set('q', qy.q);
+  const [{ payments }, { b }] = await Promise.all([api('/admin/payments' + (pq.toString() ? '?' + pq : '')), adminBadges()]);
   dashLayout('admin', 'paiements', `<h1>Paiements et inscriptions</h1>
     ${S.cfg.settings.mode_test === '1' ? '<div class="warn">Le <b>mode test</b> est actif : les inscriptions payantes sont validées automatiquement. Désactivez-le dans Paramètres pour contrôler les paiements Mobile Money.</div>' : ''}
-    <div class="row mb">${[['', 'Tous'], ['en_attente', 'À vérifier'], ['valide', 'Validés'], ['refuse', 'Refusés']].map(([k, t]) => `<a class="btn sm ${(qy.status || '') === k ? '' : 'ghost'}" href="#/admin/paiements${k ? '?status=' + k : ''}">${t}</a>`).join('')}</div>
+    <form class="row mb" id="pf"><input name="q" placeholder="Apprenant, référence SMS ou cours" value="${esc(qy.q || '')}" style="max-width:280px"><button class="btn sm ghost">Rechercher</button>${[['', 'Tous'], ['en_attente', 'À vérifier'], ['valide', 'Validés'], ['refuse', 'Refusés']].map(([k, t]) => `<a class="btn sm ${(qy.status || '') === k ? '' : 'ghost'}" href="#/admin/paiements${k ? '?status=' + k : ''}">${t}</a>`).join('')}</form>
     ${payments.length ? `<div class="card tablewrap"><table><tr><th>Date</th><th>Apprenant</th><th>Formation</th><th>Montant</th><th>Moyen / réf.</th><th>Statut</th><th></th></tr>${payments.map(p => `<tr><td class="small">${fdate(p.created_at)}</td><td>${esc(p.learner)}<div class="small muted">${esc(p.phone || '')}</div></td><td>${esc(p.title)}</td><td><b>${p.amount ? num(p.amount) + ' FCFA' : 'Gratuit'}</b></td><td>${esc(METHODS[p.method] || p.method)}<div class="small muted">${esc(p.reference)}</div></td><td>${badge(p.status)}</td>
-      <td>${p.status === 'en_attente' ? `<div class="row" style="gap:6px;flex-wrap:nowrap"><button class="btn sm" data-p="valide:${p.id}">Valider</button><button class="btn sm red" data-p="refuse:${p.id}">Refuser</button></div>` : ''}</td></tr>`).join('')}</table></div>` : '<div class="card empty">Aucun paiement.</div>'}`, b);
+      <td><div class="row" style="gap:6px;flex-wrap:nowrap">${p.status === 'en_attente' ? `<button class="btn sm" data-p="valide:${p.id}">Valider</button><button class="btn sm red" data-p="refuse:${p.id}">Refuser</button>` : ''}<button class="btn sm red" data-pdel="${p.id}">Supprimer</button></div></td></tr>`).join('')}</table></div>` : '<div class="card empty">Aucun paiement.</div>'}`, b);
+  $('#pf').onsubmit = e => { e.preventDefault(); const pp = new URLSearchParams(); if (qy.status) pp.set('status', qy.status); const qv = e.target.q.value.trim(); if (qv) pp.set('q', qv); go('#/admin/paiements' + (pp.toString() ? '?' + pp : '')); };
   $$('[data-p]').forEach(btn => btn.onclick = async () => { const [decision, id] = btn.dataset.p.split(':'); try { await api(`/admin/payments/${id}/decision`, { method: 'POST', body: { decision } }); toast('Mis à jour', 'ok'); route(); } catch (x) { toast(x.message, 'err'); } });
+  $$('[data-pdel]').forEach(btn => btn.onclick = async () => { if (!confirm('Supprimer définitivement ce paiement / cette inscription ?')) return; try { await api('/admin/payments/' + btn.dataset.pdel, { method: 'DELETE' }); toast('Paiement supprimé', 'ok'); route(); } catch (x) { toast(x.message, 'err'); } });
 });
 
 on(/^\/admin\/utilisateurs$/, async (_, qy) => {
@@ -258,9 +266,18 @@ on(/^\/admin\/utilisateurs$/, async (_, qy) => {
   dashLayout('admin', 'utilisateurs', `<div class="row spread mb"><h1 style="margin:0">Utilisateurs</h1><button class="btn" id="nu">${ico('plus', 17)}Nouvel utilisateur</button></div>
     <form class="row mb" id="uf"><input name="q" placeholder="Nom ou e-mail" value="${esc(qy.q || '')}" style="max-width:240px"><select name="role" style="max-width:170px"><option value="">Tous les rôles</option>${['apprenant', 'formateur', 'admin'].map(r => `<option ${qy.role === r ? 'selected' : ''}>${r}</option>`).join('')}</select><select name="status" style="max-width:170px"><option value="">Tous statuts</option>${['actif', 'en_attente', 'suspendu'].map(r => `<option ${qy.status === r ? 'selected' : ''}>${r}</option>`).join('')}</select><button class="btn ghost">Filtrer</button></form>
     <div class="card tablewrap"><table><tr><th>Nom</th><th>Contact</th><th>Rôle</th><th>Statut</th><th>Inscrit le</th><th>Actions</th></tr>${users.map(u => `<tr><td><b>${esc(u.name)}</b></td><td>${esc(u.email)}<div class="small muted">${esc(u.phone)}</div></td><td>${esc(u.role)}</td><td>${badge(u.status)}</td><td class="small">${fdate(u.created_at)}</td>
-      <td><div class="row" style="gap:6px">${u.status === 'en_attente' ? `<button class="btn sm" data-u="actif:${u.id}:${u.role}">Approuver</button>` : ''}${u.status === 'actif' && u.id !== S.user.id ? `<button class="btn sm red" data-u="suspendu:${u.id}:${u.role}">Suspendre</button>` : ''}${u.status === 'suspendu' ? `<button class="btn sm ghost" data-u="actif:${u.id}:${u.role}">Réactiver</button>` : ''}</div></td></tr>`).join('')}</table></div>`, b);
+      <td><div class="row" style="gap:6px;flex-wrap:wrap"><button class="btn sm ghost" data-ue="${u.id}">Modifier</button>${u.status === 'en_attente' ? `<button class="btn sm" data-u="actif:${u.id}:${u.role}">Approuver</button>` : ''}${u.status === 'actif' && u.id !== S.user.id ? `<button class="btn sm red" data-u="suspendu:${u.id}:${u.role}">Suspendre</button>` : ''}${u.status === 'suspendu' ? `<button class="btn sm ghost" data-u="actif:${u.id}:${u.role}">Réactiver</button>` : ''}${u.id !== S.user.id ? `<button class="btn sm red" data-udel="${u.id}">Supprimer</button>` : ''}</div></td></tr>`).join('')}</table></div>`, b);
   $('#uf').onsubmit = e => { e.preventDefault(); const pp = new URLSearchParams(); for (const [k, v] of new FormData(e.target)) if (v) pp.set(k, v); go('#/admin/utilisateurs' + (pp.toString() ? '?' + pp : '')); };
   $$('[data-u]').forEach(btn => btn.onclick = async () => { const [status, id, role] = btn.dataset.u.split(':'); try { await api('/admin/users/' + id, { method: 'PUT', body: { status, role } }); toast('Mis à jour', 'ok'); route(); } catch (x) { toast(x.message, 'err'); } });
+  $$('[data-ue]').forEach(btn => btn.onclick = () => {
+    const u = users.find(x => x.id === +btn.dataset.ue); if (!u) return;
+    modal(`<h3>Modifier l'utilisateur</h3><form id="ef"><label style="margin-top:0">Nom complet</label><input name="name" required value="${esc(u.name)}"><label>E-mail</label><input type="email" name="email" required value="${esc(u.email)}"><label>Téléphone</label><input name="phone" value="${esc(u.phone || '')}"><div class="grid2"><div><label>Rôle</label><select name="role">${['apprenant', 'formateur', 'admin'].map(r => `<option ${u.role === r ? 'selected' : ''}>${r}</option>`).join('')}</select></div><div><label>Statut</label><select name="status">${['actif', 'en_attente', 'suspendu'].map(st => `<option ${u.status === st ? 'selected' : ''}>${st}</option>`).join('')}</select></div></div><label>Nouveau mot de passe (laisser vide pour ne pas changer)</label><input name="password" minlength="6" placeholder="Optionnel (6 car. min.)"><div id="e"></div><div class="row spread mt"><button type="button" class="btn ghost" onclick="closeModal()">Annuler</button><button class="btn">Enregistrer</button></div></form>`);
+    $('#ef').onsubmit = e => { e.preventDefault(); api('/admin/users/' + u.id, { method: 'PUT', body: Object.fromEntries(new FormData(e.target)) }).then(() => { closeModal(); toast('Utilisateur mis à jour', 'ok'); route(); }).catch(x => err($('#e'), x.message)); };
+  });
+  $$('[data-udel]').forEach(btn => btn.onclick = async () => {
+    if (!confirm('Supprimer définitivement ce compte utilisateur ?')) return;
+    try { await api('/admin/users/' + btn.dataset.udel, { method: 'DELETE' }); toast('Utilisateur supprimé', 'ok'); route(); } catch (x) { toast(x.message, 'err'); }
+  });
   $('#nu').onclick = () => {
     modal(`<h3>Nouvel utilisateur</h3><form id="nf"><label style="margin-top:0">Nom complet</label><input name="name" required><label>E-mail</label><input type="email" name="email" required><label>Téléphone</label><input name="phone"><label>Mot de passe provisoire</label><input name="password" required minlength="6"><label>Rôle</label><select name="role"><option>apprenant</option><option>formateur</option><option>admin</option></select><div id="e"></div><div class="row spread mt"><button type="button" class="btn ghost" onclick="closeModal()">Annuler</button><button class="btn">Créer</button></div></form>`);
     $('#nf').onsubmit = e => { e.preventDefault(); api('/admin/users', { method: 'POST', body: Object.fromEntries(new FormData(e.target)) }).then(() => { closeModal(); toast('Utilisateur créé', 'ok'); route(); }).catch(x => err($('#e'), x.message)); };
@@ -284,7 +301,11 @@ on(/^\/admin\/reversements$/, async () => {
   const [d, { b }] = await Promise.all([api('/admin/payouts'), adminBadges()]);
   dashLayout('admin', 'reversements', `<h1>Reversements aux formateurs</h1><p class="muted">Payez les formateurs par Mobile Money, puis enregistrez le reversement ici pour mettre à jour leur solde.</p>
     ${d.instructors.length ? `<div class="card tablewrap"><table><tr><th>Formateur</th><th>Contact</th><th>Part gagnée</th><th>Déjà reversé</th><th>Solde dû</th><th></th></tr>${d.instructors.map(i => `<tr><td><b>${esc(i.name)}</b></td><td class="small">${esc(i.phone || i.email)}</td><td>${num(i.net)} FCFA</td><td>${num(i.paid)} FCFA</td><td><b>${num(i.balance)} FCFA</b></td><td>${i.balance > 0 ? `<button class="btn sm" data-r="${i.id}:${i.balance}">Enregistrer un reversement</button>` : ''}</td></tr>`).join('')}</table></div>` : '<div class="card empty">Aucun formateur pour le moment.</div>'}
-    <h2 class="mt2">Historique</h2>${d.history.length ? `<div class="card tablewrap"><table><tr><th>Date</th><th>Formateur</th><th>Montant</th><th>Note</th></tr>${d.history.map(h => `<tr><td>${fdate(h.created_at)}</td><td>${esc(h.name)}</td><td>${num(h.amount)} FCFA</td><td>${esc(h.note)}</td></tr>`).join('')}</table></div>` : '<p class="muted">Aucun reversement enregistré.</p>'}`, b);
+    <h2 class="mt2">Historique</h2>${d.history.length ? `<div class="card tablewrap"><table><tr><th>Date</th><th>Formateur</th><th>Montant</th><th>Note</th><th></th></tr>${d.history.map(h => `<tr><td>${fdate(h.created_at)}</td><td>${esc(h.name)}</td><td>${num(h.amount)} FCFA</td><td>${esc(h.note)}</td><td>${h.id ? `<button class="btn sm red" data-rdel="${h.id}">Supprimer</button>` : ''}</td></tr>`).join('')}</table></div>` : '<p class="muted">Aucun reversement enregistré.</p>'}`, b);
+  $$('[data-rdel]').forEach(btn => btn.onclick = async () => {
+    if (!confirm('Supprimer cette ligne de reversement ?')) return;
+    try { await api('/admin/payouts/' + btn.dataset.rdel, { method: 'DELETE' }); toast('Reversement supprimé', 'ok'); route(); } catch (x) { toast(x.message, 'err'); }
+  });
   $$('[data-r]').forEach(btn => btn.onclick = () => {
     const [id, bal] = btn.dataset.r.split(':');
     modal(`<h3>Enregistrer un reversement</h3><form id="rf"><label style="margin-top:0">Montant (FCFA)</label><input type="number" name="amount" min="1" max="${bal}" value="${bal}" required><label>Note (référence du transfert)</label><input name="note"><div id="e"></div><div class="row spread mt"><button type="button" class="btn ghost" onclick="closeModal()">Annuler</button><button class="btn">Enregistrer</button></div></form>`);
@@ -311,4 +332,31 @@ on(/^\/admin\/parametres$/, async () => {
     body.mode_test = f.mode_test.checked ? '1' : '0'; body.moderation = f.moderation.checked ? '1' : '0';
     busy($('button.lg', f), async () => { try { await api('/admin/settings', { method: 'PUT', body: { settings: body } }); S.cfg = await api('/config'); renderNav(); renderFoot(); toast('Paramètres enregistrés', 'ok'); } catch (x) { err($('#e'), x.message); } });
   };
+});
+
+/* === BATCH 8 ADMIN CRUD UI === */
+on(/^\/admin\/avis$/, async () => {
+  if (!need('admin')) return;
+  const [{ reviews }, { b }] = await Promise.all([api('/admin/reviews'), adminBadges()]);
+  dashLayout('admin', 'avis', `<h1>Modération des avis</h1>
+    <p class="muted">Supprimez les avis de test, doublons ou contenus inappropriés.</p>
+    ${reviews.length ? `<div class="card tablewrap"><table><tr><th>Date</th><th>Formation</th><th>Apprenant</th><th>Note</th><th>Commentaire</th><th></th></tr>${reviews.map(r => `<tr><td class="small">${fdate(r.created_at)}</td><td><a href="#/cours/${r.course_id}"><b>${esc(r.course_title)}</b></a></td><td>${esc(r.learner)}</td><td>${r.rating} ★</td><td>${esc(r.comment || '')}</td><td><button class="btn sm red" data-delr="${r.user_id}:${r.course_id}">Supprimer</button></td></tr>`).join('')}</table></div>` : '<div class="card empty">Aucun avis publié.</div>'}`, b);
+  $$('[data-delr]').forEach(btn => btn.onclick = async () => {
+    const [uid, cid] = btn.dataset.delr.split(':');
+    if (!confirm('Supprimer définitivement cet avis ?')) return;
+    try { await api(`/admin/reviews/${uid}/${cid}`, { method: 'DELETE' }); toast('Avis supprimé', 'ok'); route(); } catch (x) { toast(x.message, 'err'); }
+  });
+});
+
+on(/^\/admin\/certificats$/, async () => {
+  if (!need('admin')) return;
+  const [{ certificates }, { b }] = await Promise.all([api('/admin/certificates'), adminBadges()]);
+  dashLayout('admin', 'certificats', `<h1>Certificats délivrés</h1>
+    <p class="muted">Consultez, vérifiez ou révoquez les certificats émis.</p>
+    ${certificates.length ? `<div class="card tablewrap"><table><tr><th>Code</th><th>Apprenant</th><th>Formation</th><th>Date</th><th></th></tr>${certificates.map(c => `<tr><td><a href="#/verifier/${encodeURIComponent(c.code)}"><b>${esc(c.code)}</b></a></td><td>${esc(c.learner)}<div class="small muted">${esc(c.email)}</div></td><td><a href="#/cours/${c.course_id}">${esc(c.course_title)}</a></td><td class="small">${fdate(c.created_at)}</td><td><button class="btn sm red" data-delc="${esc(c.code)}">Révoquer</button></td></tr>`).join('')}</table></div>` : '<div class="card empty">Aucun certificat délivré.</div>'}`, b);
+  $$('[data-delc]').forEach(btn => btn.onclick = async () => {
+    const code = btn.dataset.delc;
+    if (!confirm(`Révoquer définitivement le certificat ${code} ?`)) return;
+    try { await api('/admin/certificates/' + encodeURIComponent(code), { method: 'DELETE' }); toast('Certificat révoqué', 'ok'); route(); } catch (x) { toast(x.message, 'err'); }
+  });
 });
