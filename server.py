@@ -1088,7 +1088,7 @@ def api_a_users(ctx):
         where.append("status=?")
         args.append(ctx.query["status"])
     if ctx.query.get("q"):
-        where.append("(name LIKE ? OR email LIKE ?)")
+        where.append("(LOWER(name) LIKE LOWER(?) OR LOWER(email) LIKE LOWER(?))")
         args += [f"%{ctx.query['q']}%"] * 2
     sql = "SELECT id,name,email,phone,role,status,created_at FROM users" + (" WHERE " + " AND ".join(where) if where else "") + " ORDER BY id DESC LIMIT 300"
     return {"users": q(sql, args)}

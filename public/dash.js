@@ -206,12 +206,17 @@ async function tabStudents(T, c) {
 /* ================================ ADMIN ================================ */
 const ICON_CHOICES = [['laptop', 'Ordinateur'], ['square', 'Équerre'], ['scissors', 'Ciseaux'], ['utensils', 'Couverts'], ['sprout', 'Pousse'], ['trend', 'Courbe'], ['wrench', 'Clé'], ['sparkle', 'Étincelle'], ['shoe', 'Chaussure'], ['chat', 'Discussion'], ['megaphone', 'Mégaphone'], ['palette', 'Palette'], ['cap', 'Diplôme'], ['book', 'Livre'], ['cash', 'Argent'], ['globe', 'Globe'], ['heart', 'Cœur'], ['zap', 'Éclair'], ['layers', 'Couches']];
 async function adminBadges() {
-  try { const s = await api('/admin/stats'); return { s, b: { courses: s.pending_courses, payments: s.pending_payments, instructors: s.pending_instructors } }; } catch (e) { return { s: null, b: {} }; }
+  try { const s = await api('/admin/stats'); return { s, b: { courses: s.pending_courses, payments: s.pending_payments, instructors: s.pending_instructors }, error: null }; }
+  catch (e) { return { s: null, b: {}, error: (e && e.message) ? e.message : 'Erreur lors du chargement des statistiques.' }; }
 }
 
 on(/^\/admin$/, async () => {
   if (!need('admin')) return;
-  const { s, b } = await adminBadges();
+  const { s, b, error } = await adminBadges();
+  if (!s) {
+    dashLayout('admin', '', `<h1>Tableau de bord</h1><div class="err"><b>Impossible de charger l'administration.</b> ${esc(error || 'Erreur serveur.')}</div><button class="btn mt" onclick="route()">Réessayer</button>`, b);
+    return;
+  }
   const max = Math.max(1, ...s.days.map(d => d.n));
   dashLayout('admin', '', `<h1>Tableau de bord</h1>
     ${s.pending_courses + s.pending_payments + s.pending_instructors ? `<div class="warn"><b>À traiter :</b> ${s.pending_courses} formation(s) à valider · ${s.pending_payments} paiement(s) · ${s.pending_instructors} formateur(s) à approuver</div>` : ''}

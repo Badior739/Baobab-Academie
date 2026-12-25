@@ -548,3 +548,27 @@ footer .f-mail{display:inline;padding:0;overflow-wrap:anywhere;word-break:break-
 .pw-eye:hover{background:var(--mint)}
 .fbar .chips{padding-right:16px}
 @media(max-width:600px){.legal-doc{padding:22px}}
+
+/* === BATCH 5 P1/P2 POLISH === */
+/* Cartes de formation : éviter que 5 000 FCFA touche le bord droit */
+.cc-foot{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px 12px;white-space:normal}
+.cc-foot .price{font-size:1.05rem;margin-left:auto;white-space:nowrap}
+
+/* Catalogue : afficher toutes les catégories sans tronquer Agriculture */
+.fbar .wrap{align-items:flex-start;gap:14px}
+.fbar .chips{flex-wrap:wrap;overflow:visible;row-gap:8px;padding:2px 0}
+@media(max-width:640px){
+  .fbar .wrap{flex-direction:column;align-items:stretch}
+  .fbar .chips{flex-wrap:nowrap;overflow-x:auto;padding-bottom:6px;-webkit-mask-image:linear-gradient(90deg,#000 88%,transparent);mask-image:linear-gradient(90deg,#000 88%,transparent)}
+}
+
+/* Fiche formation : plus d'air sous 'Ce que vous allez apprendre' */
+.objs{margin-bottom:20px}
+.cb{padding:34px 0 24px}
+
+/* Frise zigzag : toujours 100% largeur */
+.weave,.weave i{width:100%;max-width:none;display:block}
+
+/* Cartes de domaine : meilleur contraste du texte blanc */
+.tile::after{content:"";position:absolute;inset:0;background:linear-gradient(180deg,rgba(10,42,32,.18) 0%,rgba(10,42,32,.66) 100%);pointer-events:none;z-index:0}
+.tile b,.tile .cnt,.tile .ic,.tile .go{position:relative;z-index:1}

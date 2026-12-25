@@ -193,7 +193,7 @@ function renderFoot() {
   const s = S.cfg.settings;
   $('#foot').innerHTML = `<footer>${weaveHTML(1, 'diamond')}<div class="wrap"><div class="fgrid">
     <div><a class="brand" href="#/">${LOGO}<span>${esc(s.platform_name.split(' ')[0])}<small>${esc(s.platform_name.split(' ').slice(1).join(' '))}</small></span></a>
-      <p class="mt" style="max-width:330px">La plateforme burkinabè de formation en ligne : apprenez un métier avec des professionnels, à votre rythme.</p></div>
+      <p class="mt" style="max-width:330px">La plateforme burkinabè de formation en ligne : apprenez un métier avec des professionnels, à votre rythme.</p><p class="small" style="margin-top:10px;opacity:.88">Paiements : Orange Money · Moov Money · Wave</p></div>
     <div><h4>Apprendre</h4><a href="#/catalogue">Toutes les formations</a><a href="#/mes-formations">Mes formations</a><a href="#/verifier">Vérifier un certificat</a></div>
     <div><h4>Enseigner</h4><a href="#/enseigner">Devenir formateur</a><a href="#/inscription?role=formateur">Créer un compte formateur</a></div>
     <div><h4>Contact & Légal</h4>${s.contact_email ? `<div class="sc-i">${ico('mail', 17)}<a class="f-mail" href="mailto:${esc(s.contact_email)}">${esc(s.contact_email)}</a></div>` : ''}${s.contact_phone ? `<div class="sc-i">${ico('phone', 17)}<span>${esc(s.contact_phone)}</span></div>` : ''}<div class="sc-i">${ico('pin', 17)}<span>Bobo-Dioulasso, Secteur 2, Burkina Faso</span></div><div class="mt legal-links"><a href="#/confidentialite">Confidentialité</a><span aria-hidden="true">·</span><a href="#/cgu">CGU</a></div></div>
