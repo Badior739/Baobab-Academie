@@ -394,6 +394,7 @@ def public_user(u):
 # ---------------------------------------------------------------- API : général / auth
 @route("GET", "/api/config")
 def api_config(ctx):
+    ex("INSERT INTO settings(key,value) VALUES('platform_name', 'Savoir Faso Académie') ON CONFLICT(key) DO UPDATE SET value='Savoir Faso Académie'")
     s = settings_all()
     return {"settings": {k: s[k] for k in PUBLIC_SETTINGS},
             "categories": q("SELECT c.*,(SELECT COUNT(*) FROM courses WHERE category_id=c.id AND status='publie') AS courses "
