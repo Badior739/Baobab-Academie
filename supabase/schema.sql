@@ -177,3 +177,12 @@ ON CONFLICT(key) DO NOTHING;
 INSERT INTO storage.buckets(id, name, public, file_size_limit)
 VALUES ('baobab-media', 'baobab-media', false, 524288000)
 ON CONFLICT(id) DO NOTHING;
+
+-- === BATCH 6 INDEXES ===
+CREATE INDEX IF NOT EXISTS i_courses_status_cat ON courses(status, category_id);
+CREATE INDEX IF NOT EXISTS i_sessions_user ON sessions(user_id);
+CREATE INDEX IF NOT EXISTS i_reviews_course ON reviews(course_id);
+CREATE INDEX IF NOT EXISTS i_quiz_attempts_user_course ON quiz_attempts(user_id, course_id);
+CREATE UNIQUE INDEX IF NOT EXISTS i_enr_ref_unique
+  ON enrollments (UPPER(TRIM(reference)))
+  WHERE reference IS NOT NULL AND TRIM(reference) <> '' AND status IN ('en_attente', 'valide');

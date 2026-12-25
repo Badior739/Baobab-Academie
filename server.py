@@ -160,9 +160,16 @@ def ex(sql, args=()):
         match = re.match(r"\s*INSERT\s+INTO\s+([a-z_]+)", sql, re.I)
         if match and match.group(1).lower() in {"users", "categories", "courses", "sections", "lessons", "enrollments", "quiz_attempts", "payouts"} and "RETURNING" not in sql.upper():
             sql += " RETURNING id"
-    cur = c.execute(_sql(sql), args)
-    row = cur.fetchone() if postgres and "RETURNING id" in sql.upper() else None
-    c.commit()
+    try:
+        cur = c.execute(_sql(sql), args)
+        row = cur.fetchone() if postgres and "RETURNING id" in sql.upper() else None
+        c.commit()
+    except Exception:
+        try:
+            c.rollback()
+        except Exception:
+            pass
+        raise
     return row["id"] if row else (None if postgres else cur.lastrowid)
 
 
@@ -487,7 +494,7 @@ def api_courses(ctx):
     where, args = ["c.status='publie'"], []
     qs = ctx.query.get("q", "").strip()
     if qs:
-        where.append("(c.title LIKE ? OR c.subtitle LIKE ? OR c.description LIKE ? OR u.name LIKE ?)")
+        where.append("(LOWER(c.title) LIKE LOWER(?) OR LOWER(c.subtitle) LIKE LOWER(?) OR LOWER(c.description) LIKE LOWER(?) OR LOWER(u.name) LIKE LOWER(?))")
         args += [f"%{qs}%"] * 4
     if ctx.query.get("category", "").isdigit():
         where.append("c.category_id=?")
