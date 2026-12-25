@@ -1,5 +1,5 @@
 'use strict';
-/* Baobab Académie — noyau : outils, navigation, pages publiques */
+/* Savoir Faso Académie — noyau : outils, navigation, pages publiques */
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -18,7 +18,7 @@ const STATIC_CATEGORIES = [
   { id: 12, name: 'Art & Artisanat', icon: 'palette', courses: 0 }
 ];
 const STATIC_CONFIG = {
-  settings: { platform_name: 'Baobab Académie', commission_pct: '20', mode_test: '0', contact_email: '', contact_phone: '' },
+  settings: { platform_name: 'Savoir Faso Académie', commission_pct: '20', mode_test: '0', contact_email: '', contact_phone: '' },
   categories: STATIC_CATEGORIES
 };
 const S = { user: null, cfg: null, dataStatus: 'loading' };
@@ -145,7 +145,7 @@ const emptyBox = (icon, title, text, action = '') => `<div class="empty"><div cl
 /* ---------- navigation ---------- */
 const homeFor = u => !u ? '#/connexion' : u.role === 'admin' ? '#/admin' : u.role === 'formateur' ? '#/formateur' : '#/mes-formations';
 function renderNav() {
-  const u = S.user, name = S.cfg?.settings.platform_name || 'Baobab Académie';
+  const u = S.user, name = S.cfg?.settings.platform_name || 'Savoir Faso Académie';
   const initials = u ? u.name.split(/\s+/).map(w => w[0]).slice(0, 2).join('').toUpperCase() : '';
   const av = u ? (u.avatar ? `<span class="avatar"><img src="${esc(u.avatar)}" alt=""></span>` : `<span class="avatar">${esc(initials)}</span>`) : '';
   $('#nav').innerHTML = `
@@ -465,13 +465,13 @@ on(/^\/cours\/(\d+)$/, async ([id]) => {
         <div class="acc">${c.sections.map((s, i) => `<div class="acc-s ${i === 0 ? 'open' : ''}"><button class="acc-h"><span>${esc(s.title)} <span class="muted small" style="font-weight:500">(${plural(s.lessons.length, 'leçon', 'leçons')})</span></span>${ico('down', 20)}</button><div class="acc-l"><div>
           ${s.lessons.map(l => `<div class="les">${ico(lessonIcon(l.type))}<span class="tt">${l.is_preview ? `<a data-prev="${l.id}">${esc(l.title)}</a> <span class="badge gold">Aperçu gratuit</span>` : esc(l.title)}</span><span class="muted small">${l.duration ? dur(l.duration) : ''}</span></div>`).join('')}</div></div></div>`).join('') || `<div class="empty">Le programme arrive bientôt.</div>`}</div></section>
       <section class="cb" id="c-inst"><h2>Votre formateur</h2><div class="inst"><span class="avatar">${esc(c.instructor.name.split(' ').map(w => w[0]).slice(0, 2).join(''))}</span>
-        <div><b style="font-size:1.15rem">${esc(c.instructor.name)}</b><div class="muted small">${plural(c.instructor.courses, 'formation', 'formations')} · ${plural(c.instructor.students, 'apprenant', 'apprenants')}</div><p class="mt" style="margin-bottom:0">${esc(c.instructor.bio || 'Formateur praticien sur Baobab Académie.')}</p></div></div></section>
+        <div><b style="font-size:1.15rem">${esc(c.instructor.name)}</b><div class="muted small">${plural(c.instructor.courses, 'formation', 'formations')} · ${plural(c.instructor.students, 'apprenant', 'apprenants')}</div><p class="mt" style="margin-bottom:0">${esc(c.instructor.bio || 'Formateur praticien sur Savoir Faso Académie.')}</p></div></div></section>
       <section class="cb" id="c-avis"><h2>Avis des apprenants</h2>
         ${totalRev ? `<div class="rsum"><div><div class="bigr">${(+c.rating).toFixed(1)}</div>${stars(c.rating)}<div class="small muted mt">${plural(c.rating_count, 'avis', 'avis')}</div></div><div class="rbars">${dist.map(d => `<div class="rbar"><span>${d.n} ★</span><i><b data-w="${d.pct}"></b></i><span class="rpct">${d.pct} %</span></div>`).join('')}</div></div>
         ${c.reviews.map(r => `<div class="review"><div class="row spread" style="gap:8px;flex-wrap:wrap"><div>${stars(r.rating)} <b>${esc(r.name)}</b></div><span class="muted small">${fdate(r.created_at)}</span></div><p style="margin:6px 0 0">${esc(r.comment)}</p></div>`).join('')}` : '<p class="muted">Aucun avis pour le moment. Soyez le premier à donner le vôtre après la formation.</p>'}</section>
       <section class="cb" id="c-cert"><h2>Certificat de réussite inclus</h2>
         <div class="cert-preview">
-          <div class="cert-top">${ico('award', 26)}<span>CERTIFICAT OFFICIEL · BAOBAB ACADÉMIE</span></div>
+          <div class="cert-top">${ico('award', 26)}<span>CERTIFICAT OFFICIEL · SAVOIR FASO ACADÉMIE</span></div>
           <div class="cert-title">${esc(c.title)}</div>
           <p class="muted small" style="margin:6px 0 14px">Délivré après validation de 100 % des leçons${c.has_quiz ? ' et réussite du quiz final' : ''} · Formateur : <b>${esc(c.instructor.name)}</b> · ${dur(c.duration)}</p>
           <div class="row spread" style="gap:10px;flex-wrap:wrap"><span class="badge gold">Code unique vérifiable (ex. BA-XXXXXXXX)</span><a class="small tlink" style="font-weight:700" href="#/verifier">Vérifier un certificat →</a></div>
@@ -615,7 +615,7 @@ on(/^\/verifier(?:\/([\w-]+))?$/, async ([code]) => {
 /* ================================================================ PAGES LÉGALES */
 on(/^\/confidentialite$/, async () => {
   const email = S.cfg?.settings?.contact_email || 'contact@baobab-academie.bf';
-  view(`<section class="banner"><div class="wrap"><h1>Politique de confidentialité</h1><p>Protection de vos données personnelles sur Baobab Académie.</p></div></section>
+  view(`<section class="banner"><div class="wrap"><h1>Politique de confidentialité</h1><p>Protection de vos données personnelles sur Savoir Faso Académie.</p></div></section>
   <div class="wrap sec narrow"><div class="card pad legal-doc">
     <p class="small muted">Dernière mise à jour : décembre 2026</p>
     <h3>1. Collecte des données</h3>
@@ -634,11 +634,11 @@ on(/^\/confidentialite$/, async () => {
 on(/^\/cgu$/, async () => {
   const email = S.cfg?.settings?.contact_email || 'contact@baobab-academie.bf';
   const pct = 100 - (+(S.cfg?.settings?.commission_pct ?? 20));
-  view(`<section class="banner"><div class="wrap"><h1>Conditions Générales d'Utilisation (CGU)</h1><p>Règles d'utilisation de la plateforme Baobab Académie.</p></div></section>
+  view(`<section class="banner"><div class="wrap"><h1>Conditions Générales d'Utilisation (CGU)</h1><p>Règles d'utilisation de la plateforme Savoir Faso Académie.</p></div></section>
   <div class="wrap sec narrow"><div class="card pad legal-doc">
     <p class="small muted">Dernière mise à jour : décembre 2026</p>
     <h3>1. Objet</h3>
-    <p>Baobab Académie est une plateforme burkinabè de formation en ligne permettant d'apprendre des métiers pratiques et de suivre sa progression avec un certificat vérifiable.</p>
+    <p>Savoir Faso Académie est une plateforme burkinabè de formation en ligne permettant d'apprendre des métiers pratiques et de suivre sa progression avec un certificat vérifiable.</p>
     <h3 class="mt2">2. Comptes et inscription</h3>
     <p>L'inscription est gratuite. Chaque utilisateur s'engage à fournir des informations exactes et à garder ses identifiants confidentiels. Les comptes formateurs sont validés par notre équipe avant publication.</p>
     <h3 class="mt2">3. Propriété intellectuelle</h3>
@@ -648,7 +648,7 @@ on(/^\/cgu$/, async () => {
     <h3 class="mt2">5. Conditions formateurs</h3>
     <p>Sauf accord particulier, les formateurs perçoivent ${pct} % du montant des inscriptions validées sur leurs formations, reversés par Mobile Money selon les modalités convenues dans leur espace formateur.</p>
     <h3 class="mt2">6. Contact</h3>
-    <p>Baobab Académie — Bobo-Dioulasso, Secteur 2, Burkina Faso · <a href="mailto:${esc(email)}"><b>${esc(email)}</b></a>.</p>
+    <p>Savoir Faso Académie — Bobo-Dioulasso, Secteur 2, Burkina Faso · <a href="mailto:${esc(email)}"><b>${esc(email)}</b></a>.</p>
   </div></div>`, { dark: true });
 });
 

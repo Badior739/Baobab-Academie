@@ -162,7 +162,7 @@ INSERT INTO categories(name, icon, position) VALUES
   ('Art & Artisanat', 'palette', 12)
 ON CONFLICT(name) DO NOTHING;
 INSERT INTO settings(key, value) VALUES
-  ('platform_name', 'Baobab Académie'),
+  ('platform_name', 'Savoir Faso Académie'),
   ('commission_pct', '20'),
   ('mode_test', '1'),
   ('moderation', '1'),

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Baobab Académie — plateforme de formation en ligne burkinabè.
+Savoir Faso Académie — plateforme de formation en ligne burkinabè.
 Serveur 100 % bibliothèque standard Python (aucune installation requise) + SQLite.
 
 Lancer :  python3 server.py        (puis ouvrir http://localhost:8000)
@@ -85,7 +85,7 @@ CREATE INDEX IF NOT EXISTS i_enr_course ON enrollments(course_id);
 """
 
 DEFAULT_SETTINGS = {
-    "platform_name": "Baobab Académie",
+    "platform_name": "Savoir Faso Académie",
     "commission_pct": "20",       # part de la plateforme sur chaque vente (%)
     "mode_test": "1",             # 1 = inscriptions payantes validées automatiquement (pour tester)
     "moderation": "0",            # 0 = publication directe pour faciliter les tests
@@ -1347,7 +1347,7 @@ SEC_HEADERS = {"X-Content-Type-Options": "nosniff", "X-Frame-Options": "SAMEORIG
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "BaobabAcademie/1.0"
+    server_version = "SavoirFasoAcademie/1.0"
     protocol_version = "HTTP/1.1"
     set_cookie = None
 
@@ -1542,7 +1542,7 @@ def main():
     initialize_database()
     srv = ThreadingHTTPServer((HOST, PORT), Handler)
     srv.daemon_threads = True
-    print(f"\n  Baobab Académie démarrée sur http://localhost:{PORT}\n  Données : {DATA}\n  Ctrl+C pour arrêter\n")
+    print(f"\n  Savoir Faso Académie démarrée sur http://localhost:{PORT}\n  Données : {DATA}\n  Ctrl+C pour arrêter\n")
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
