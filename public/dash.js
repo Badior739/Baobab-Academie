@@ -82,14 +82,37 @@ function tabInfos(T, c, isNew) {
     <label>Description *</label><textarea name="description" style="min-height:160px" placeholder="Présentez la formation, à qui elle s'adresse, ce qu'il faut avoir…">${esc(c.description)}</textarea>
     <label>Ce que les apprenants vont apprendre (un point par ligne)</label><textarea name="objectives" placeholder="Choisir le bon tissu&#10;Prendre des mesures&#10;Coudre une robe">${esc(c.objectives)}</textarea>
     <label>Image de couverture</label>
-    <div class="row"><div id="cv" style="width:200px">${coverHTML(c)}</div><div style="flex:1;min-width:220px"><label style="margin-top:0" class="small muted">Lien d'image (rempli automatiquement après téléversement)</label><input type="text" name="cover_url" value="${esc(c.cover_url)}" placeholder="https://… ou /covers/ma-formation.webp"><div class="row mt" style="gap:8px;flex-wrap:wrap"><label class="btn ghost sm" style="margin:0">Téléverser une image (max 1,4 Mo)<input type="file" id="img" accept="image/*" style="display:none"></label><span class="hint">Ou choisissez une couleur :</span></div><div class="swatches" id="sw">${COLORS()}</div></div></div>
+    <div class="row" style="align-items:flex-start;gap:16px">
+      <div id="cv" style="width:220px;flex-shrink:0">${coverHTML(c)}</div>
+      <div style="flex:1;display:flex;flex-direction:column;gap:12px">
+        <div class="row" style="gap:8px;flex-wrap:wrap">
+          <label class="btn ghost sm" style="margin:0">Choisir une image<input type="file" id="img" accept="image/*" style="display:none"></label>
+          <button type="button" class="btn ghost sm red ${c.cover_url ? '' : 'hide'}" id="rm-img" style="margin:0">Retirer l'image</button>
+        </div>
+        <div class="small muted">JPG, PNG ou WebP · max 1,4 Mo · aperçu instantané.</div>
+        <div>
+          <div class="small muted" style="margin-bottom:6px">Ou choisissez un motif / couleur :</div>
+          <div class="swatches" id="sw">${COLORS()}</div>
+        </div>
+      </div>
+    </div>
+    <input type="hidden" name="cover_url" value="${esc(c.cover_url)}">
     <input type="hidden" name="cover_color" value="${c.cover_color}">
     <div id="e"></div>
     <div class="row mt2">${!isNew && c.status !== 'publie' ? '<button type="button" class="btn red sm" id="del">Supprimer</button>' : ''}<span class="grow"></span><button class="btn lg">${isNew ? 'Créer et ajouter le programme' : 'Enregistrer'}</button></div></form>`;
   const f = $('#f');
-  const preview = () => { c.cover_color = +f.cover_color.value; c.cover_url = f.cover_url.value; c.category_icon = (cats.find(k => k.id === +f.category_id.value) || {}).icon; $('#cv').innerHTML = coverHTML(c); $$('.sw').forEach(s => s.classList.toggle('on', +s.dataset.c === c.cover_color && !c.cover_url)); };
+  const preview = () => {
+    c.cover_color = +f.cover_color.value;
+    c.cover_url = f.cover_url.value;
+    c.category_icon = (cats.find(k => k.id === +f.category_id.value) || {}).icon;
+    $('#cv').innerHTML = coverHTML(c);
+    $$('.sw').forEach(s => s.classList.toggle('on', +s.dataset.c === c.cover_color && !c.cover_url));
+    const rm = $('#rm-img'); if (rm) rm.classList.toggle('hide', !c.cover_url);
+  };
   $$('.sw').forEach(s => s.onclick = () => { f.cover_color.value = s.dataset.c; f.cover_url.value = ''; preview(); });
-  f.category_id.onchange = preview; f.cover_url.oninput = preview; preview();
+  f.category_id.onchange = preview;
+  const rmBtn = $('#rm-img'); if (rmBtn) rmBtn.onclick = () => { f.cover_url.value = ''; preview(); };
+  preview();
   $('#img').onchange = async e => {
     const file = e.target.files[0]; if (!file) return;
     if (!file.type || !file.type.startsWith('image/')) { toast('Choisissez un fichier image (JPG, PNG ou WebP).', 'err'); e.target.value = ''; return; }

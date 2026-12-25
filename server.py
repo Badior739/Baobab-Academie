@@ -162,7 +162,7 @@ def ex(sql, args=()):
             sql += " RETURNING id"
     try:
         cur = c.execute(_sql(sql), args)
-        row = cur.fetchone() if postgres and "RETURNING id" in sql.upper() else None
+        row = cur.fetchone() if postgres and "RETURNING ID" in sql.upper() else None
         c.commit()
     except Exception:
         try:
