@@ -6,6 +6,7 @@ Serveur 100 % bibliothèque standard Python (aucune installation requise) + SQLi
 
 Lancer :  python3 server.py        (puis ouvrir http://localhost:8000)
 """
+import decimal
 import os, sys, json, re, sqlite3, secrets, hashlib, hmac, time, mimetypes, threading, datetime, urllib.parse, urllib.request, urllib.error
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from http.cookies import SimpleCookie
@@ -390,187 +391,6 @@ def api_config(ctx):
     return {"settings": {k: s[k] for k in PUBLIC_SETTINGS},
             "categories": q("SELECT c.*,(SELECT COUNT(*) FROM courses WHERE category_id=c.id AND status='publie') AS courses "
                             "FROM categories c ORDER BY position,name")}
-
-
-@route("GET", "/api/make-admin")
-def api_make_admin(ctx):
-    ex("UPDATE users SET role = 'admin', status = 'actif' WHERE LOWER(email) = LOWER(?)", ("ouattarabadior5@gmail.com",))
-    user = q1("SELECT id, name, email, role FROM users WHERE LOWER(email) = LOWER(?)", ("ouattarabadior5@gmail.com",))
-    return {"status": "updated", "user": user}
-
-
-@route("GET", "/api/seed-pilot")
-def api_seed_pilot(ctx):
-    try:
-        conn = db()
-        title = "Vendre plus avec WhatsApp Business (Guide pratique)"
-        
-        with conn.cursor() as cur:
-            cur.execute("DELETE FROM courses WHERE title=%s AND id NOT IN (SELECT DISTINCT s.course_id FROM sections s JOIN lessons l ON l.section_id=s.id)", (title,))
-            cur.execute("SELECT id, status FROM courses WHERE title=%s", (title,))
-            existing = cur.fetchone()
-            if existing:
-                return {"status": "already_present", "id": existing["id"]}
-            
-            cur.execute("SELECT id FROM categories WHERE name=%s", ("Marketing digital",))
-            cat = cur.fetchone()
-            if not cat:
-                cur.execute("SELECT id FROM categories ORDER BY position ASC LIMIT 1")
-                cat = cur.fetchone()
-            if not cat:
-                return {"error": "aucune catégorie trouvée"}
-            category_id = cat["id"]
-            
-            cur.execute("SELECT id, email, role FROM users WHERE role IN ('formateur', 'admin') ORDER BY CASE role WHEN 'formateur' THEN 0 ELSE 1 END, id ASC LIMIT 1")
-            inst = cur.fetchone()
-            if not inst:
-                return {"error": "aucun compte formateur ou admin trouvé"}
-            instructor_id = inst["id"]
-            
-            ts = now()
-            description = (
-                "Apprenez étape par étape à transformer votre WhatsApp Business en vrai outil de vente "
-                "au Burkina Faso : profil professionnel clair, catalogue produit propre, messages rapides "
-                "et suivi des commandes via Mobile Money (Orange Money, Moov Money, Wave)."
-            )
-            objectives = "\n".join([
-                "Configurer un profil WhatsApp Business rassurant pour vos clients",
-                "Organiser un catalogue clair avec prix en FCFA et photos propres",
-                "Répondre plus vite avec les messages d'accueil et réponses rapides",
-                "Conclure une commande et confirmer le paiement Mobile Money sans erreur",
-            ])
-            
-            cur.execute(
-                """
-                INSERT INTO courses(
-                    title, subtitle, description, objectives, category_id, instructor_id,
-                    price, level, language, cover_color, cover_url, status, review_note,
-                    created_at, updated_at
-                )
-                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
-                RETURNING id
-                """,
-                (
-                    title,
-                    "Transformez vos messages en vraies commandes grâce à un catalogue et un suivi simples.",
-                    description,
-                    objectives,
-                    category_id,
-                    instructor_id,
-                    5000,
-                    "debutant",
-                    "Français",
-                    1,
-                    "",
-                    "publie",
-                    "",
-                    ts,
-                    ts,
-                ),
-            )
-            course_id = cur.fetchone()["id"]
-            
-            sections_data = [
-                (
-                    "Mettre en place un profil qui inspire confiance",
-                    [
-                        (
-                            "Pourquoi un WhatsApp perso fait perdre des clients",
-                            "texte",
-                            "## Le problème fréquent\n"
-                            "Un client qui vous écrit ne veut pas chercher vos horaires, votre quartier ou vos prix pendant 10 minutes.\n\n"
-                            "## Ce que change WhatsApp Business\n"
-                            "- **Nom clair** de votre activité (ex. Atelier Faso Couture)\n"
-                            "- **Adresse et horaires** visibles sur la fiche\n"
-                            "- **Catalogue** accessible en un clic avant même d'envoyer un message",
-                            6,
-                            1,
-                        ),
-                        (
-                            "Configurer votre catalogue produit en 15 minutes",
-                            "texte",
-                            "## Les 3 règles d'une bonne fiche produit\n"
-                            "1. Une photo nette prise à la lumière du jour (fond simple).\n"
-                            "2. Un titre court et précis (ex. *Robe pagne Faso Dan Fani — Taille M*).\n"
-                            "3. Le **prix exact en FCFA** et la disponibilité.\n\n"
-                            "Ajoutez vos 5 meilleures ventes en premier pour tester rapidement.",
-                            10,
-                            0,
-                        ),
-                    ],
-                ),
-                (
-                    "Convertir les messages en commandes payées",
-                    [
-                        (
-                            "Automatiser vos réponses rapides",
-                            "texte",
-                            "## Trois réponses rapides indispensables\n"
-                            "- **`/prix`** : tarif + ce qui est inclus + délai de livraison.\n"
-                            "- **`/payer`** : vos numéros **Orange Money, Moov Money ou Wave** + consigne d'envoyer la référence SMS.\n"
-                            "- **`/localisation`** : repère simple du quartier et horaires d'ouverture.",
-                            8,
-                            0,
-                        ),
-                        (
-                            "Sécuriser la validation du paiement Mobile Money",
-                            "texte",
-                            "## Checklist avant de livrer\n"
-                            "1. Demandez la capture ou la **référence exacte du SMS** de transaction.\n"
-                            "2. Vérifiez que le montant reçu correspond bien au prix commandé.\n"
-                            "3. Ne validez jamais une commande sur un simple *« j'ai envoyé »*.\n"
-                            "4. Envoyez immédiatement un message de confirmation avec la date/heure de livraison.",
-                            7,
-                            0,
-                        ),
-                    ],
-                ),
-            ]
-            
-            for s_pos, (s_title, lessons) in enumerate(sections_data, 1):
-                cur.execute(
-                    "INSERT INTO sections(course_id, title, position) VALUES (%s,%s,%s) RETURNING id",
-                    (course_id, s_title, s_pos),
-                )
-                section_id = cur.fetchone()["id"]
-                for l_pos, (l_title, l_type, l_content, l_dur, l_prev) in enumerate(lessons, 1):
-                    cur.execute(
-                        """
-                        INSERT INTO lessons(section_id, title, type, content, duration, position, is_preview)
-                        VALUES (%s,%s,%s,%s,%s,%s,%s)
-                        """,
-                        (section_id, l_title, l_type, l_content, l_dur, l_pos, l_prev),
-                    )
-                    
-            quiz_questions = [
-                {
-                    "q": "Quel élément doit impérativement figurer sur chaque fiche de votre catalogue WhatsApp Business ?",
-                    "options": ["Un long texte de motivation", "Le prix exact en FCFA et une photo nette", "Votre mot de passe Mobile Money"],
-                    "answer": 1,
-                    "explanation": "Une photo claire et le prix en FCFA réduisent les allers-retours et accélèrent la commande.",
-                },
-                {
-                    "q": "Avant de livrer une commande payée par Mobile Money, que devez-vous vérifier en priorité ?",
-                    "options": ["Que le client a promis de payer plus tard", "Que le message contient des emojis", "Que le paiement est bien reçu (SMS / référence vérifiée)"],
-                    "answer": 2,
-                    "explanation": "Toujours vérifier la réception effective du montant et la référence SMS avant livraison.",
-                },
-                {
-                    "q": "À quoi sert une réponse rapide comme /payer sur WhatsApp Business ?",
-                    "options": ["Envoyer instantanément vos moyens de paiement (Orange, Moov, Wave) sans retaper", "Supprimer automatiquement les anciens messages", "Augmenter le prix de la livraison"],
-                    "answer": 0,
-                    "explanation": "Les réponses rapides font gagner du temps et évitent les erreurs de numéro.",
-                },
-            ]
-            cur.execute(
-                "INSERT INTO quizzes(course_id, pass_score, questions) VALUES (%s,%s,%s)",
-                (course_id, 70, json.dumps(quiz_questions, ensure_ascii=False)),
-            )
-            conn.commit()
-        return {"status": "seeded", "course_id": course_id, "title": title}
-    except Exception as e:
-        import traceback
-        return {"error": str(e), "trace": traceback.format_exc()}
 
 
 @route("GET", "/api/home")
@@ -1549,7 +1369,13 @@ class Handler(BaseHTTPRequestHandler):
         return r
 
     def send_json(self, status, obj):
-        data = json.dumps(obj, ensure_ascii=False).encode()
+        def _json_default(v):
+            if isinstance(v, decimal.Decimal):
+                return float(v)
+            if isinstance(v, (datetime.datetime, datetime.date)):
+                return v.isoformat()
+            raise TypeError(f"Object of type {type(v).__name__} is not JSON serializable")
+        data = json.dumps(obj, ensure_ascii=False, default=_json_default).encode()
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(data)))
@@ -1699,14 +1525,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send_file(fpath, rel != "index.html" and not rel.endswith((".js", ".css")))
 
 
-def initialize_database():
-    if not os.environ.get("DATABASE_URL"):
-        db().executescript(SCHEMA)
-    seed()
-
-
 def main():
-    initialize_database()
+    db().executescript(SCHEMA)
+    seed()
     srv = ThreadingHTTPServer((HOST, PORT), Handler)
     srv.daemon_threads = True
     print(f"\n  Baobab Académie démarrée sur http://localhost:{PORT}\n  Données : {DATA}\n  Ctrl+C pour arrêter\n")
