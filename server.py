@@ -32,7 +32,7 @@ CREATE TABLE IF NOT EXISTS users(
   role TEXT NOT NULL DEFAULT 'apprenant', status TEXT NOT NULL DEFAULT 'actif',
   bio TEXT DEFAULT '', avatar TEXT DEFAULT '', created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS sessions(
-  token TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, expires INTEGER NOT NULL);
+  token TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, expires INTEGER NOT NULL, ip_mask TEXT DEFAULT '', ua_short TEXT DEFAULT '', created_at TEXT DEFAULT '');
 CREATE TABLE IF NOT EXISTS categories(
   id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE NOT NULL, icon TEXT DEFAULT 'layers', position INTEGER DEFAULT 0);
 CREATE TABLE IF NOT EXISTS courses(
@@ -87,6 +87,12 @@ CREATE TABLE IF NOT EXISTS page_views(
   course_id INTEGER REFERENCES courses(id) ON DELETE SET NULL,
   visitor_hash TEXT NOT NULL, created_at TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS i_pv_day_path ON page_views(day, path);
+CREATE TABLE IF NOT EXISTS audit_logs(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, actor_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  actor_name TEXT DEFAULT '', action TEXT NOT NULL, target_type TEXT DEFAULT '',
+  target_id TEXT DEFAULT '', details TEXT DEFAULT '', ip_mask TEXT DEFAULT '',
+  ua_short TEXT DEFAULT '', created_at TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS i_audit_created ON audit_logs(created_at DESC);
 CREATE TABLE IF NOT EXISTS discussions(
   id INTEGER PRIMARY KEY AUTOINCREMENT, course_id INTEGER NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
   user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -172,7 +178,7 @@ def ex(sql, args=()):
     postgres = bool(os.environ.get("DATABASE_URL"))
     if postgres:
         match = re.match(r"\s*INSERT\s+INTO\s+([a-z_]+)", sql, re.I)
-        if match and match.group(1).lower() in {"users", "categories", "courses", "sections", "lessons", "enrollments", "quiz_attempts", "payouts", "discussions", "staff_messages", "page_views"} and "RETURNING" not in sql.upper():
+        if match and match.group(1).lower() in {"users", "categories", "courses", "sections", "lessons", "enrollments", "quiz_attempts", "payouts", "discussions", "staff_messages", "page_views", "audit_logs"} and "RETURNING" not in sql.upper():
             sql += " RETURNING id"
     try:
         cur = c.execute(_sql(sql), args)
@@ -462,7 +468,11 @@ def api_register(ctx):
 
 def login_response(ctx, uid):
     token = secrets.token_urlsafe(32)
-    ex("INSERT INTO sessions(token,user_id,expires) VALUES(?,?,?)", (sha(token), uid, int(time.time()) + SESSION_DAYS * 86400))
+    _ipm, _uas = _req_meta(ctx)
+    ex("INSERT INTO sessions(token,user_id,expires,ip_mask,ua_short,created_at) VALUES(?,?,?,?,?,?)", (sha(token), uid, int(time.time()) + SESSION_DAYS * 86400, _ipm, _uas, now()))
+    _u_log = q1("SELECT name, role FROM users WHERE id=?", (uid,))
+    if _u_log:
+        _audit(ctx, "connexion", "user", uid, f"Connexion ({_u_log['role']})", actor_id=uid, actor_name=_u_log["name"])
     ctx.h.set_cookie = f"bs={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age={SESSION_DAYS * 86400}" + ("; Secure" if SECURE_COOKIE else "")
     return {"user": public_user(q1("SELECT * FROM users WHERE id=?", (uid,)))}
 
@@ -1272,10 +1282,22 @@ def api_a_pay_decision(ctx, eid):
     if not e:
         bad("Paiement introuvable", 404)
     d = ctx.s("decision")
-    if d not in ("valide", "refuse"):
+    if d not in ("valide", "refuse", "annule"):
         bad("Décision inconnue")
-    reason = ctx.s("note", maxlen=300) if d == "refuse" else ""
+    prev_status = e["status"]
+    reason = ctx.s("note", maxlen=300) if d in ("refuse", "annule") else ""
+    if d == "annule" and len(reason) < 3:
+        bad("Un motif d'annulation est obligatoire (3 caractères minimum).")
     ex("UPDATE enrollments SET status=?, reject_reason=? WHERE id=?", (d, reason, e["id"]))
+    _audit(ctx, f"paiement_{d}", "enrollment", e["id"], f"{prev_status} -> {d} ({e['amount']} FCFA){' | Motif: ' + reason if reason else ''}")
+    if d == "annule" and prev_status == "valide":
+        _c = q1("SELECT title, instructor_id FROM courses WHERE id=?", (e["course_id"],))
+        if _c and _c["instructor_id"]:
+            _msg = f"[Notification automatique] Le paiement #{e['id']} ({e['amount']} FCFA) sur la formation « {_c['title']} » a été annulé par l'administration. Motif : {reason}"
+            try:
+                ex("INSERT INTO staff_messages(instructor_id,sender_id,body,created_at) VALUES(?,?,?,?)", (_c["instructor_id"], ctx.user["id"], _msg, now()))
+            except Exception:
+                pass
     return {"ok": True}
 
 
@@ -1379,12 +1401,8 @@ def api_a_course_del(ctx, cid):
 
 @route("DELETE", r"/api/admin/payments/(\d+)", "admin")
 def api_a_pay_del(ctx, eid):
-    eid = int(eid)
-    e = q1("SELECT id FROM enrollments WHERE id=?", (eid,))
-    if not e:
-        bad("Paiement introuvable", 404)
-    ex("DELETE FROM enrollments WHERE id=?", (eid,))
-    return {"ok": True}
+    _audit(ctx, "suppression_paiement_bloquee", "enrollment", eid, "Tentative de suppression définitive bloquée")
+    bad("La suppression définitive d'un paiement est interdite pour garantir la traçabilité comptable. Utilisez l'annulation avec motif.", 403)
 
 
 @route("DELETE", r"/api/admin/payouts/(\d+)", "admin")
@@ -1657,6 +1675,139 @@ def api_a_discussions(ctx):
         tuple(args),
     )
     return {"discussions": rows}
+
+
+
+# === BATCH 12 ADMIN PRO ===
+def _mask_ip(raw_ip):
+    ip = (raw_ip or "").strip()
+    if not ip:
+        return ""
+    if "." in ip:
+        parts = ip.split(".")
+        if len(parts) == 4:
+            return f"{parts[0]}.{parts[1]}.x.x"
+    if ":" in ip:
+        parts = ip.split(":")
+        return ":".join(parts[:3]) + "::"
+    return ip[:24]
+
+
+def _short_ua(ua):
+    u = (ua or "").lower()
+    if not u:
+        return "Inconnu"
+    os_name = "Android" if "android" in u else "iOS" if ("iphone" in u or "ipad" in u) else "Windows" if "windows" in u else "macOS" if "mac os" in u else "Linux" if "linux" in u else "Autre"
+    br = "Edge" if "edg/" in u else "Chrome" if "chrome/" in u else "Firefox" if "firefox/" in u else "Safari" if "safari/" in u else "Nav."
+    return f"{br} · {os_name}"
+
+
+def _req_meta(ctx):
+    raw_ip = (ctx.h.headers.get("X-Forwarded-For") or "").split(",")[0].strip() or getattr(ctx.h, "client_address", ("", 0))[0]
+    ua = ctx.h.headers.get("User-Agent") or ""
+    return _mask_ip(raw_ip), _short_ua(ua)
+
+
+def _audit(ctx, action, target_type="", target_id="", details="", actor_id=None, actor_name=""):
+    try:
+        ip_m, ua_s = _req_meta(ctx)
+        aid = actor_id if actor_id is not None else (ctx.user["id"] if getattr(ctx, "user", None) else None)
+        aname = actor_name or (ctx.user["name"] if getattr(ctx, "user", None) else "")
+        ex(
+            "INSERT INTO audit_logs(actor_id,actor_name,action,target_type,target_id,details,ip_mask,ua_short,created_at) VALUES(?,?,?,?,?,?,?,?,?)",
+            (aid, aname, action, target_type, str(target_id or ""), details[:500], ip_m, ua_s, now()),
+        )
+    except Exception:
+        pass
+
+
+@route("GET", "/api/admin/insights", "admin")
+def api_a_insights(ctx):
+    days_n = 30 if ctx.query.get("range") == "30" else 14
+    now_utc = datetime.datetime.now(datetime.timezone.utc)
+    day_list = [(now_utc - datetime.timedelta(days=i)).strftime("%Y-%m-%d") for i in range(days_n - 1, -1, -1)]
+    cutoff = day_list[0]
+    pv_map = {r["d"]: r for r in q("SELECT day AS d, COUNT(DISTINCT visitor_hash) AS uv, COUNT(*) AS pv FROM page_views WHERE day>=? GROUP BY day", (cutoff,))}
+    enr_map = {r["d"]: r for r in q("SELECT substr(created_at,1,10) AS d, COUNT(*) AS n, COALESCE(SUM(amount),0) AS rev FROM enrollments WHERE status='valide' AND substr(created_at,1,10)>=? GROUP BY d", (cutoff,))}
+    series = []
+    for d in day_list:
+        p = pv_map.get(d, {})
+        e = enr_map.get(d, {})
+        series.append({
+            "d": d,
+            "uv": int(p.get("uv", 0) or 0),
+            "pv": int(p.get("pv", 0) or 0),
+            "enr": int(e.get("n", 0) or 0),
+            "rev": int(e.get("rev", 0) or 0),
+        })
+    d30 = (now_utc - datetime.timedelta(days=29)).strftime("%Y-%m-%d")
+    f_vis = int(q1("SELECT COUNT(DISTINCT visitor_hash) AS n FROM page_views WHERE day>=?", (d30,))["n"] or 0)
+    f_cv = int(q1("SELECT COUNT(DISTINCT visitor_hash) AS n FROM page_views WHERE day>=? AND course_id IS NOT NULL", (d30,))["n"] or 0)
+    f_enr = int(q1("SELECT COUNT(*) AS n FROM enrollments WHERE status='valide' AND substr(created_at,1,10)>=?", (d30,))["n"] or 0)
+    methods = q("SELECT COALESCE(NULLIF(method,''),'autre') AS method, COUNT(*) AS n, COALESCE(SUM(amount),0) AS total FROM enrollments WHERE status='valide' GROUP BY method ORDER BY total DESC")
+    return {
+        "range": days_n,
+        "series": series,
+        "funnel": {"visitors": f_vis, "course_views": f_cv, "enrollments": f_enr},
+        "methods": methods,
+    }
+
+
+@route("GET", "/api/admin/sessions", "admin")
+def api_a_sessions(ctx):
+    now_ts = int(time.time())
+    rows = q(
+        "SELECT s.token, s.user_id, s.expires, s.ip_mask, s.ua_short, s.created_at, "
+        "u.name, u.email, u.role, u.status "
+        "FROM sessions s JOIN users u ON u.id=s.user_id "
+        "WHERE s.expires>? ORDER BY COALESCE(NULLIF(s.created_at,''), '0') DESC, s.expires DESC LIMIT 120",
+        (now_ts,),
+    )
+    out = []
+    for r in rows:
+        out.append({
+            "tid": r["token"][:12],
+            "user_id": r["user_id"],
+            "name": r["name"],
+            "email": r["email"],
+            "role": r["role"],
+            "status": r["status"],
+            "ip_mask": r["ip_mask"] or "",
+            "ua_short": r["ua_short"] or "Inconnu",
+            "created_at": r["created_at"] or "",
+            "expires": r["expires"],
+        })
+    return {"sessions": out}
+
+
+@route("POST", "/api/admin/sessions/revoke", "admin")
+def api_a_session_revoke(ctx):
+    tid = ctx.s("tid", maxlen=40).strip()
+    if len(tid) < 8:
+        bad("Identifiant de session invalide")
+    rows = q("SELECT token, user_id FROM sessions WHERE token LIKE ?", (tid + "%",))
+    if not rows:
+        bad("Session introuvable", 404)
+    for r in rows:
+        ex("DELETE FROM sessions WHERE token=?", (r["token"],))
+        _audit(ctx, "session_revoquee", "user", r["user_id"], f"Session {tid} révoquée par l'admin")
+    return {"ok": True}
+
+
+@route("GET", "/api/admin/audit", "admin")
+def api_a_audit(ctx):
+    action = ctx.query.get("action", "").strip()
+    conds, args = [], []
+    if action:
+        conds.append("action=?")
+        args.append(action)
+    where = (" WHERE " + " AND ".join(conds)) if conds else ""
+    rows = q(
+        "SELECT id, actor_id, actor_name, action, target_type, target_id, details, ip_mask, ua_short, created_at "
+        "FROM audit_logs" + where + " ORDER BY id DESC LIMIT 150",
+        tuple(args),
+    )
+    return {"logs": rows}
 
 
 # ---------------------------------------------------------------- données de démonstration

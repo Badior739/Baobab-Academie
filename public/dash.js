@@ -3,7 +3,7 @@
 
 function dashLayout(kind, active, inner, badges = {}) {
   const items = kind === 'admin'
-    ? [['', 'dash', 'Tableau de bord'], ['cours', 'cap', 'Formations', badges.courses], ['paiements', 'card', 'Paiements', badges.payments], ['utilisateurs', 'users', 'Utilisateurs', badges.instructors], ['avis', 'star', 'Avis'], ['certificats', 'award', 'Certificats'], ['messages', 'chat', 'Messages'], ['discussions', 'book', 'Discussions'], ['categories', 'folder', 'Catégories'], ['reversements', 'cash', 'Reversements'], ['parametres', 'gear', 'Paramètres']]
+    ? [['', 'dash', 'Tableau de bord'], ['cours', 'cap', 'Formations', badges.courses], ['paiements', 'card', 'Paiements', badges.payments], ['utilisateurs', 'users', 'Utilisateurs', badges.instructors], ['avis', 'star', 'Avis'], ['certificats', 'award', 'Certificats'], ['messages', 'chat', 'Messages'], ['discussions', 'book', 'Discussions'], ['sessions', 'shield', 'Sessions & Audit'], ['categories', 'folder', 'Catégories'], ['reversements', 'cash', 'Reversements'], ['parametres', 'gear', 'Paramètres']]
     : [['', 'dash', 'Tableau de bord'], ['cours/nouveau', 'plus', 'Nouvelle formation'], ['revenus', 'cash', 'Mes revenus'], ['messages', 'chat', 'Messages']];
   const base = kind === 'admin' ? '#/admin' : '#/formateur';
   view(`<div class="wrap"><div class="dash"><nav class="side">${items.map(([p, ic, t, b]) => `<a href="${base}${p ? '/' + p : ''}" class="${active === p ? 'on' : ''}">${ico(ic, 19)}<span>${t}</span>${b ? `<span class="tag">${b}</span>` : ''}</a>`).join('')}</nav><div style="min-width:0">${inner}</div></div></div>`, { page: 'dash' });
@@ -297,9 +297,9 @@ on(/^\/admin\/paiements$/, async (_, qy) => {
   const [{ payments }, { b }] = await Promise.all([api('/admin/payments' + (pq.toString() ? '?' + pq : '')), adminBadges()]);
   dashLayout('admin', 'paiements', `<div class="row spread mb"><h1 style="margin:0">Paiements et inscriptions</h1><button class="btn ghost sm" id="csv-pay">Exporter CSV</button></div>
     ${S.cfg.settings.mode_test === '1' ? '<div class="warn">Le <b>mode test</b> est actif : les inscriptions payantes sont validées automatiquement. Désactivez-le dans Paramètres pour contrôler les paiements Mobile Money.</div>' : ''}
-    <form class="row mb" id="pf"><input name="q" placeholder="Apprenant, référence SMS ou cours" value="${esc(qy.q || '')}" style="max-width:280px"><button class="btn sm ghost">Rechercher</button>${[['', 'Tous'], ['en_attente', 'À vérifier'], ['valide', 'Validés'], ['refuse', 'Refusés']].map(([k, t]) => `<a class="btn sm ${(qy.status || '') === k ? '' : 'ghost'}" href="#/admin/paiements${k ? '?status=' + k : ''}">${t}</a>`).join('')}</form>
+    <form class="row mb" id="pf"><input name="q" placeholder="Apprenant, référence SMS ou cours" value="${esc(qy.q || '')}" style="max-width:280px"><button class="btn sm ghost">Rechercher</button>${[['', 'Tous'], ['en_attente', 'À vérifier'], ['valide', 'Validés'], ['refuse', 'Refusés'], ['annule', 'Annulés']].map(([k, t]) => `<a class="btn sm ${(qy.status || '') === k ? '' : 'ghost'}" href="#/admin/paiements${k ? '?status=' + k : ''}">${t}</a>`).join('')}</form>
     ${payments.length ? `<div class="card tablewrap"><table><tr><th>Date</th><th>Apprenant</th><th>Formation</th><th>Montant</th><th>Moyen / réf.</th><th>Statut</th><th></th></tr>${payments.map(p => `<tr><td class="small">${fdate(p.created_at)}</td><td>${esc(p.learner)}<div class="small muted">${esc(p.phone || '')}</div></td><td>${esc(p.title)}</td><td><b>${p.amount ? num(p.amount) + ' FCFA' : 'Gratuit'}</b></td><td>${esc(METHODS[p.method] || p.method)}<div class="small muted">${esc(p.reference)}</div></td><td>${badge(p.status)}</td>
-      <td><div class="row" style="gap:6px;flex-wrap:nowrap">${p.status === 'en_attente' ? `<button class="btn sm" data-p="valide:${p.id}">Valider</button><button class="btn sm red" data-p="refuse:${p.id}">Refuser</button>` : ''}<button class="btn sm red" data-pdel="${p.id}">Supprimer</button></div></td></tr>`).join('')}</table></div>` : '<div class="card empty">Aucun paiement.</div>'}`, b);
+      <td><div class="row" style="gap:6px;flex-wrap:nowrap">${p.status === 'en_attente' ? `<button class="btn sm" data-p="valide:${p.id}">Valider</button><button class="btn sm red" data-p="refuse:${p.id}">Refuser</button>` : ''}${p.status !== 'annule' ? `<button class="btn sm ghost" data-pcan="${p.id}:${p.status}">Annuler</button>` : ''}</div></td></tr>`).join('')}</table></div>` : '<div class="card empty">Aucun paiement.</div>'}`, b);
   $('#pf').onsubmit = e => { e.preventDefault(); const pp = new URLSearchParams(); if (qy.status) pp.set('status', qy.status); const qv = e.target.q.value.trim(); if (qv) pp.set('q', qv); go('#/admin/paiements' + (pp.toString() ? '?' + pp : '')); };
   const _cp = $('#csv-pay');
   if (_cp) _cp.onclick = () => downloadCSV('paiements-savoir-faso.csv', ['Date', 'Apprenant', 'Telephone', 'Formation', 'Montant FCFA', 'Methode', 'Reference', 'Statut', 'Motif refus'], payments.map(p => [fdate(p.created_at), p.learner, p.phone || '', p.title, p.amount || 0, METHODS[p.method] || p.method, p.reference || '', p.status, p.reject_reason || '']));
@@ -313,7 +313,14 @@ on(/^\/admin\/paiements$/, async (_, qy) => {
     }
     try { await api(`/admin/payments/${id}/decision`, { method: 'POST', body: { decision } }); toast('Mis à jour', 'ok'); route(); } catch (x) { toast(x.message, 'err'); }
   });
-  $$('[data-pdel]').forEach(btn => btn.onclick = async () => { if (!confirm('Supprimer définitivement ce paiement / cette inscription ?')) return; try { await api('/admin/payments/' + btn.dataset.pdel, { method: 'DELETE' }); toast('Paiement supprimé', 'ok'); route(); } catch (x) { toast(x.message, 'err'); } });
+  $$('[data-pcan]').forEach(btn => btn.onclick = () => {
+    const [pid, pst] = btn.dataset.pcan.split(':');
+    const warn = pst === 'valide' ? 'Motif obligatoire (le formateur sera notifié automatiquement)' : 'Motif d\'annulation obligatoire';
+    modalPrompt('Annuler le paiement', warn, '', async note => {
+      try { await api(`/admin/payments/${pid}/decision`, { method: 'POST', body: { decision: 'annule', note } }); toast(pst === 'valide' ? 'Paiement annulé et formateur notifié' : 'Paiement annulé', 'ok'); route(); }
+      catch (x) { toast(x.message, 'err'); }
+    }, 'Ex. : doublon, erreur de référence ou remboursement client');
+  });
 });
 
 on(/^\/admin\/utilisateurs$/, async (_, qy) => {
@@ -530,3 +537,122 @@ on(/^\/admin\/discussions$/, async (_, qy) => {
     };
   });
 });
+
+/* === BATCH 12 ADMIN PRO UI === */
+function areaChartSVG(series, key, label, color, unit = '') {
+  const W = 720, H = 200, PL = 46, PR = 14, PT = 16, PB = 28;
+  const cw = W - PL - PR, ch = H - PT - PB;
+  const vals = (series || []).map(r => Number(r[key] || 0));
+  const max = Math.max(1, ...vals);
+  const n = Math.max(1, vals.length - 1);
+  const x = i => PL + (vals.length === 1 ? cw / 2 : (i / n) * cw);
+  const y = v => PT + ch - (v / max) * ch;
+  const pts = vals.map((v, i) => `${x(i).toFixed(1)},${y(v).toFixed(1)}`);
+  const line = vals.length ? 'M' + pts.join(' L') : '';
+  const area = vals.length ? `${line} L${x(vals.length - 1).toFixed(1)},${(PT + ch).toFixed(1)} L${x(0).toFixed(1)},${(PT + ch).toFixed(1)} Z` : '';
+  const gid = 'g_' + key + '_' + vals.length;
+  const grid = [0, 0.5, 1].map(f => {
+    const gy = PT + ch * (1 - f);
+    const gv = Math.round(max * f);
+    return `<line x1="${PL}" y1="${gy.toFixed(1)}" x2="${W - PR}" y2="${gy.toFixed(1)}" stroke="rgba(10,42,32,.09)" stroke-dasharray="3 3"/><text x="${PL - 6}" y="${(gy + 4).toFixed(1)}" text-anchor="end" font-size="10" fill="#64748b">${num(gv)}</text>`;
+  }).join('');
+  const step = Math.max(1, Math.ceil((series || []).length / 7));
+  const xlabels = (series || []).map((r, i) => (i % step === 0 || i === series.length - 1) ? `<text x="${x(i).toFixed(1)}" y="${H - 8}" text-anchor="middle" font-size="10" fill="#64748b">${esc((r.d || '').slice(5))}</text>` : '').join('');
+  const dots = (series || []).map((r, i) => `<circle cx="${x(i).toFixed(1)}" cy="${y(vals[i]).toFixed(1)}" r="3.4" fill="${color}" stroke="#fff" stroke-width="1.5"><title>${esc(r.d)} : ${num(vals[i])}${unit ? ' ' + unit : ''}</title></circle>`).join('');
+  return `<div style="overflow-x:auto"><svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block;min-width:340px" role="img" aria-label="${esc(label)}">
+    <defs><linearGradient id="${gid}" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="${color}" stop-opacity=".28"/><stop offset="100%" stop-color="${color}" stop-opacity=".02"/></linearGradient></defs>
+    ${grid}${area ? `<path d="${area}" fill="url(#${gid})"/>` : ''}${line ? `<path d="${line}" fill="none" stroke="${color}" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>` : ''}${dots}${xlabels}
+  </svg></div>`;
+}
+
+async function mountAdminProCharts(range = 14) {
+  const host = document.getElementById('admin-pro-charts');
+  if (!host) return;
+  let data;
+  try { data = await api('/admin/insights?range=' + range); }
+  catch (_) { return; }
+  const f = data.funnel || { visitors: 0, course_views: 0, enrollments: 0 };
+  const pct = (a, b) => b ? Math.round((100 * a) / b) : 0;
+  const meth = data.methods || [];
+  const maxM = Math.max(1, ...meth.map(m => Number(m.total || 0)));
+  host.innerHTML = `<div class="row spread mb" style="flex-wrap:wrap;gap:8px"><h2 style="margin:0;font-size:1.25rem">Courbes d'activité &amp; conversion</h2>
+      <div class="row" style="gap:6px"><button type="button" class="btn sm ${range === 14 ? 'dark' : 'ghost'}" data-rng="14">14 jours</button><button type="button" class="btn sm ${range === 30 ? 'dark' : 'ghost'}" data-rng="30">30 jours</button></div></div>
+    <div class="grid2 mb" style="gap:16px">
+      <div class="card pad"><h3 style="margin-top:0">Visiteurs uniques</h3>${areaChartSVG(data.series, 'uv', 'Visiteurs uniques', '#0D5C46', 'visiteurs')}</div>
+      <div class="card pad"><h3 style="margin-top:0">Pages vues</h3>${areaChartSVG(data.series, 'pv', 'Pages vues', '#2563EB', 'vues')}</div>
+      <div class="card pad"><h3 style="margin-top:0">Inscriptions validées</h3>${areaChartSVG(data.series, 'enr', 'Inscriptions validées', '#D97706', 'inscriptions')}</div>
+      <div class="card pad"><h3 style="margin-top:0">Chiffre d'affaires (FCFA)</h3>${areaChartSVG(data.series, 'rev', 'Chiffre d affaires', '#15803D', 'FCFA')}</div>
+    </div>
+    <div class="grid2 mb" style="gap:16px">
+      <div class="card pad"><h3 style="margin-top:0">Entonnoir de conversion (30 j)</h3>
+        ${[['Visiteurs uniques', f.visitors, 100, '#0D5C46'], ['Fiches cours consultées', f.course_views, pct(f.course_views, f.visitors), '#D97706'], ['Inscriptions validées', f.enrollments, pct(f.enrollments, f.visitors), '#15803D']].map(([lbl, val, p, col]) =>
+          `<div style="margin:10px 0"><div class="row spread small"><span><b>${lbl}</b></span><span>${num(val)} (${p} %)</span></div><div style="height:10px;background:var(--mist);border-radius:999px;overflow:hidden;margin-top:4px"><i style="display:block;height:100%;width:${Math.max(val ? 4 : 0, Math.min(100, p))}%;background:${col};border-radius:999px"></i></div></div>`).join('')}
+      </div>
+      <div class="card pad"><h3 style="margin-top:0">Répartition par moyen de paiement</h3>
+        ${meth.length ? meth.map(m => {
+          const p = Math.round((100 * Number(m.total || 0)) / maxM);
+          const lbl = METHODS[m.method] || m.method;
+          return `<div style="margin:10px 0"><div class="row spread small"><span><b>${esc(lbl)}</b> (${m.n} vente(s))</span><span>${num(m.total || 0)} FCFA</span></div><div style="height:10px;background:var(--mist);border-radius:999px;overflow:hidden;margin-top:4px"><i style="display:block;height:100%;width:${Math.max(4, p)}%;background:#C8472B;border-radius:999px"></i></div></div>`;
+        }).join('') : '<p class="muted">Aucune vente validée pour le moment.</p>'}
+      </div>
+    </div>`;
+  host.querySelectorAll('[data-rng]').forEach(btn => btn.onclick = () => mountAdminProCharts(+btn.dataset.rng));
+}
+
+on(/^\/admin\/sessions$/, async (_, qy) => {
+  if (!need('admin')) return;
+  const tab = qy.tab === 'audit' ? 'audit' : 'sessions';
+  const [d, { b }] = await Promise.all([api(tab === 'audit' ? '/admin/audit' : '/admin/sessions'), adminBadges()]);
+  const body = tab === 'audit'
+    ? (d.logs.length ? `<div class="card tablewrap"><table><tr><th>Date</th><th>Acteur</th><th>Action</th><th>Détails</th><th>IP / Appareil</th></tr>${d.logs.map(l => `<tr><td class="small">${fdate(l.created_at)}</td><td><b>${esc(l.actor_name || 'Système')}</b></td><td><span class="badge gold">${esc(l.action)}</span></td><td class="small">${esc(l.details)}${l.target_id ? ` <span class="muted">(#${esc(l.target_id)})</span>` : ''}</td><td class="small muted">${esc(l.ip_mask)}<br>${esc(l.ua_short)}</td></tr>`).join('')}</table></div>` : '<div class="card empty">Aucune entrée dans le journal d\'activité.</div>')
+    : (d.sessions.length ? `<div class="card tablewrap"><table><tr><th>Membre</th><th>Rôle</th><th>Appareil / IP</th><th>Connecté le</th><th></th></tr>${d.sessions.map(s => `<tr><td><b>${esc(s.name)}</b><div class="small muted">${esc(s.email)}</div></td><td>${esc(s.role)}</td><td class="small">${esc(s.ua_short)}<div class="muted">${esc(s.ip_mask || '—')}</div></td><td class="small">${s.created_at ? fdate(s.created_at) : 'Session existante'}</td><td><button class="btn sm red" data-rev="${esc(s.tid)}">Déconnecter</button></td></tr>`).join('')}</table></div>` : '<div class="card empty">Aucune session active.</div>');
+  dashLayout('admin', 'sessions', `<h1>Sessions &amp; journal d'audit</h1>
+    <p class="muted">Surveillez les connexions des membres, forcez la déconnexion d'un compte et consultez l'historique des actions sensibles.</p>
+    <div class="row mb" style="gap:8px"><a class="btn sm ${tab === 'sessions' ? '' : 'ghost'}" href="#/admin/sessions">Sessions actives</a><a class="btn sm ${tab === 'audit' ? '' : 'ghost'}" href="#/admin/sessions?tab=audit">Journal d'audit</a></div>
+    ${body}`, b);
+  $$('[data-rev]').forEach(btn => btn.onclick = () => {
+    modal(`<h3>Déconnecter cette session ?</h3><p class="muted">L'utilisateur devra se reconnecter immédiatement.</p><div class="row spread mt"><button class="btn ghost" onclick="closeModal()">Annuler</button><button class="btn red" id="okrev">Déconnecter</button></div>`);
+    $('#okrev').onclick = async () => {
+      closeModal();
+      try { await api('/admin/sessions/revoke', { method: 'POST', body: { tid: btn.dataset.rev } }); toast('Session déconnectée', 'ok'); route(); }
+      catch (x) { toast(x.message, 'err'); }
+    };
+  });
+});
+
+// Hook automatique de montage des courbes SVG sur #/admin après le rendu de route()
+(function() {
+  const _origHash = () => {
+    if (location.hash === '#/admin' || location.hash === '#/admin/') {
+      setTimeout(() => {
+        const main = document.querySelector('.dash main') || document.querySelector('.dash > div:last-child');
+        if (main && !document.getElementById('admin-pro-charts')) {
+          const box = document.createElement('section');
+          box.id = 'admin-pro-charts';
+          box.style.margin = '20px 0';
+          const firstChart = main.querySelector('.chartbox');
+          if (firstChart) main.insertBefore(box, firstChart);
+          else main.appendChild(box);
+          mountAdminProCharts(14);
+        }
+      }, 180);
+    }
+  };
+  window.addEventListener('hashchange', _origHash);
+  window.addEventListener('load', () => setTimeout(_origHash, 400));
+  const _obs = new MutationObserver(() => {
+    if ((location.hash === '#/admin' || location.hash === '#/admin/') && !document.getElementById('admin-pro-charts')) {
+      const main = document.querySelector('.dash main') || document.querySelector('.dash > div:last-child');
+      if (main && main.querySelector('.kpis')) {
+        const box = document.createElement('section');
+        box.id = 'admin-pro-charts';
+        box.style.margin = '20px 0';
+        const firstChart = main.querySelector('.chartbox');
+        if (firstChart) main.insertBefore(box, firstChart);
+        else main.appendChild(box);
+        mountAdminProCharts(14);
+      }
+    }
+  });
+  _obs.observe(document.documentElement, { childList: true, subtree: true });
+})();
