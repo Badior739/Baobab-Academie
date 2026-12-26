@@ -3,8 +3,8 @@
 
 function dashLayout(kind, active, inner, badges = {}) {
   const items = kind === 'admin'
-    ? [['', 'dash', 'Tableau de bord'], ['cours', 'cap', 'Formations', badges.courses], ['paiements', 'card', 'Paiements', badges.payments], ['utilisateurs', 'users', 'Utilisateurs', badges.instructors], ['avis', 'star', 'Avis'], ['certificats', 'award', 'Certificats'], ['categories', 'folder', 'Catégories'], ['reversements', 'cash', 'Reversements'], ['parametres', 'gear', 'Paramètres']]
-    : [['', 'dash', 'Tableau de bord'], ['cours/nouveau', 'plus', 'Nouvelle formation'], ['revenus', 'cash', 'Mes revenus']];
+    ? [['', 'dash', 'Tableau de bord'], ['cours', 'cap', 'Formations', badges.courses], ['paiements', 'card', 'Paiements', badges.payments], ['utilisateurs', 'users', 'Utilisateurs', badges.instructors], ['avis', 'star', 'Avis'], ['certificats', 'award', 'Certificats'], ['messages', 'chat', 'Messages'], ['categories', 'folder', 'Catégories'], ['reversements', 'cash', 'Reversements'], ['parametres', 'gear', 'Paramètres']]
+    : [['', 'dash', 'Tableau de bord'], ['cours/nouveau', 'plus', 'Nouvelle formation'], ['revenus', 'cash', 'Mes revenus'], ['messages', 'chat', 'Messages']];
   const base = kind === 'admin' ? '#/admin' : '#/formateur';
   view(`<div class="wrap"><div class="dash"><nav class="side">${items.map(([p, ic, t, b]) => `<a href="${base}${p ? '/' + p : ''}" class="${active === p ? 'on' : ''}">${ico(ic, 19)}<span>${t}</span>${b ? `<span class="tag">${b}</span>` : ''}</a>`).join('')}</nav><div style="min-width:0">${inner}</div></div></div>`, { page: 'dash' });
 }
@@ -398,5 +398,68 @@ on(/^\/admin\/certificats$/, async () => {
     const code = btn.dataset.delc;
     if (!confirm(`Révoquer définitivement le certificat ${code} ?`)) return;
     try { await api('/admin/certificates/' + encodeURIComponent(code), { method: 'DELETE' }); toast('Certificat révoqué', 'ok'); route(); } catch (x) { toast(x.message, 'err'); }
+  });
+});
+
+/* === BATCH 9 STAFF CHAT UI === */
+function renderChatThread(msgs) {
+  if (!msgs.length) return '<div class="empty">Aucun message pour le moment. Démarrez la conversation.</div>';
+  return `<div style="display:flex;flex-direction:column;gap:10px;max-height:420px;overflow-y:auto;padding:4px 2px">${msgs.map(m => {
+    const mine = m.sender_id === S.user.id;
+    return `<div style="align-self:${mine ? 'flex-end' : 'flex-start'};max-width:85%;background:${mine ? 'var(--forest)' : 'var(--mist)'};color:${mine ? '#fff' : 'var(--ink)'};padding:10px 14px;border-radius:14px;border:1px solid ${mine ? 'var(--forest)' : 'var(--line)'}">
+      <div class="row spread" style="gap:10px;font-size:.78rem;opacity:.82;margin-bottom:4px"><span><b>${esc(m.sender_name)}</b> (${m.sender_role === 'admin' ? 'Admin' : 'Formateur'}) · ${fdate(m.created_at)}</span>${m.can_delete ? `<button type="button" data-mdel="${m.id}" style="background:none;border:0;color:inherit;cursor:pointer;font-size:.75rem;text-decoration:underline;padding:0">Suppr.</button>` : ''}</div>
+      <div style="white-space:pre-wrap;line-height:1.45">${esc(m.body)}</div></div>`;
+  }).join('')}</div>`;
+}
+
+on(/^\/formateur\/messages$/, async () => {
+  if (!need('formateur', 'admin')) return;
+  const d = await api('/staff/messages');
+  dashLayout('formateur', 'messages', `<h1>Messages avec l'administration</h1>
+    <p class="muted">Échangez directement avec l'équipe (validation de cours, paiements, reversements).</p>
+    <div class="card pad mb">${renderChatThread(d.messages || [])}
+      <form id="mform" class="row mt" style="gap:8px;flex-wrap:wrap"><input name="body" required maxlength="2000" placeholder="Écrire un message à l'administration…" style="flex:1;min-width:220px"><button class="btn dark">Envoyer</button></form>
+    </div>`);
+  $('#mform').onsubmit = e => {
+    e.preventDefault();
+    const body = e.target.body.value.trim();
+    busy($('button', e.target), async () => {
+      try { await api('/staff/messages', { method: 'POST', body: { body } }); route(); }
+      catch (x) { toast(x.message, 'err'); }
+    });
+  };
+  $$('[data-mdel]').forEach(b => b.onclick = async () => {
+    if (!confirm('Supprimer ce message ?')) return;
+    try { await api('/staff/messages/' + b.dataset.mdel, { method: 'DELETE' }); route(); }
+    catch (x) { toast(x.message, 'err'); }
+  });
+});
+
+on(/^\/admin\/messages$/, async (_, qy) => {
+  if (!need('admin')) return;
+  const qs = qy.instructor_id ? '?instructor_id=' + encodeURIComponent(qy.instructor_id) : '';
+  const [d, { b }] = await Promise.all([api('/staff/messages' + qs), adminBadges()]);
+  const threads = d.threads || [];
+  const activeId = d.instructor_id || 0;
+  dashLayout('admin', 'messages', `<h1>Messages formateurs</h1>
+    <p class="muted">Discussion privée directe entre l'administration et chaque formateur.</p>
+    ${threads.length ? `<div class="grid2" style="grid-template-columns:280px minmax(0,1fr);align-items:start;gap:16px">
+      <div class="card" style="overflow:hidden">${threads.map(t => `<a href="#/admin/messages?instructor_id=${t.id}" style="display:block;padding:12px 14px;border-bottom:1px solid var(--line);text-decoration:none;background:${t.id === activeId ? 'var(--mint)' : '#fff'};color:var(--ink)"><div class="row spread"><b>${esc(t.name)}</b>${t.count ? `<span class="badge gold">${t.count}</span>` : ''}</div><div class="small muted">${esc(t.last_body ? t.last_body.slice(0, 48) : 'Aucun message')}</div></a>`).join('')}</div>
+      <div class="card pad">${activeId ? `${renderChatThread(d.messages || [])}
+        <form id="amform" class="row mt" style="gap:8px;flex-wrap:wrap"><input name="body" required maxlength="2000" placeholder="Répondre au formateur…" style="flex:1;min-width:220px"><button class="btn dark">Envoyer</button></form>` : '<div class="empty">Choisissez un formateur.</div>'}</div>
+    </div>` : '<div class="card empty">Aucun formateur inscrit pour le moment.</div>'}`, b);
+  const f = $('#amform');
+  if (f) f.onsubmit = e => {
+    e.preventDefault();
+    const body = f.body.value.trim();
+    busy($('button', f), async () => {
+      try { await api('/staff/messages', { method: 'POST', body: { instructor_id: activeId, body } }); route(); }
+      catch (x) { toast(x.message, 'err'); }
+    });
+  };
+  $$('[data-mdel]').forEach(b => b.onclick = async () => {
+    if (!confirm('Supprimer ce message ?')) return;
+    try { await api('/staff/messages/' + b.dataset.mdel, { method: 'DELETE' }); route(); }
+    catch (x) { toast(x.message, 'err'); }
   });
 });

@@ -82,6 +82,15 @@ CREATE INDEX IF NOT EXISTS i_sections ON sections(course_id);
 CREATE INDEX IF NOT EXISTS i_lessons ON lessons(section_id);
 CREATE INDEX IF NOT EXISTS i_enr_user ON enrollments(user_id);
 CREATE INDEX IF NOT EXISTS i_enr_course ON enrollments(course_id);
+CREATE TABLE IF NOT EXISTS discussions(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, course_id INTEGER NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  parent_id INTEGER REFERENCES discussions(id) ON DELETE CASCADE,
+  body TEXT NOT NULL, created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS staff_messages(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, instructor_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  sender_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  body TEXT NOT NULL, created_at TEXT NOT NULL);
 """
 
 DEFAULT_SETTINGS = {
@@ -158,7 +167,7 @@ def ex(sql, args=()):
     postgres = bool(os.environ.get("DATABASE_URL"))
     if postgres:
         match = re.match(r"\s*INSERT\s+INTO\s+([a-z_]+)", sql, re.I)
-        if match and match.group(1).lower() in {"users", "categories", "courses", "sections", "lessons", "enrollments", "quiz_attempts", "payouts"} and "RETURNING" not in sql.upper():
+        if match and match.group(1).lower() in {"users", "categories", "courses", "sections", "lessons", "enrollments", "quiz_attempts", "payouts", "discussions", "staff_messages"} and "RETURNING" not in sql.upper():
             sql += " RETURNING id"
     try:
         cur = c.execute(_sql(sql), args)
@@ -1393,6 +1402,148 @@ def api_a_cert_del(ctx, code):
     if not c:
         bad("Certificat introuvable", 404)
     ex("DELETE FROM certificates WHERE code=?", (c["code"],))
+    return {"ok": True}
+
+
+
+# === BATCH 9 DISCUSSIONS & STAFF CHAT ===
+@route("GET", r"/api/courses/(\d+)/discussions", "auth")
+def api_disc_list(ctx, cid):
+    c = get_course(int(cid))
+    if not c:
+        bad("Formation introuvable", 404)
+    if not has_access(ctx.user, c):
+        bad("Inscription requise", 403)
+    rows = q(
+        "SELECT d.id, d.course_id, d.user_id, d.parent_id, d.body, d.created_at, "
+        "u.name AS author_name, u.role AS author_role "
+        "FROM discussions d JOIN users u ON u.id=d.user_id "
+        "WHERE d.course_id=? ORDER BY d.id ASC LIMIT 400",
+        (c["id"],),
+    )
+    by_id = {}
+    roots = []
+    for r in rows:
+        r["is_instructor"] = r["user_id"] == c["instructor_id"]
+        r["can_delete"] = (
+            ctx.user["role"] == "admin"
+            or ctx.user["id"] == c["instructor_id"]
+            or ctx.user["id"] == r["user_id"]
+        )
+        r["replies"] = []
+        by_id[r["id"]] = r
+    for r in rows:
+        if r["parent_id"] and r["parent_id"] in by_id:
+            by_id[r["parent_id"]]["replies"].append(r)
+        else:
+            roots.append(r)
+    roots.reverse()
+    return {"discussions": roots}
+
+
+@route("POST", r"/api/courses/(\d+)/discussions", "auth")
+def api_disc_add(ctx, cid):
+    c = get_course(int(cid))
+    if not c:
+        bad("Formation introuvable", 404)
+    if not has_access(ctx.user, c):
+        bad("Inscription requise", 403)
+    body = ctx.s("body", maxlen=2000)
+    if len(body) < 2:
+        bad("Écrivez un message d'au moins 2 caractères")
+    parent_id = ctx.i("parent_id") or None
+    if parent_id:
+        p = q1("SELECT id FROM discussions WHERE id=? AND course_id=?", (parent_id, c["id"]))
+        if not p:
+            bad("Message parent introuvable", 404)
+    did = ex(
+        "INSERT INTO discussions(course_id,user_id,parent_id,body,created_at) VALUES(?,?,?,?,?)",
+        (c["id"], ctx.user["id"], parent_id, body, now()),
+    )
+    return {"id": did}
+
+
+@route("DELETE", r"/api/discussions/(\d+)", "auth")
+def api_disc_del(ctx, did):
+    d = q1("SELECT id, course_id, user_id FROM discussions WHERE id=?", (int(did),))
+    if not d:
+        bad("Message introuvable", 404)
+    c = q1("SELECT instructor_id FROM courses WHERE id=?", (d["course_id"],))
+    if not (
+        ctx.user["role"] == "admin"
+        or ctx.user["id"] == d["user_id"]
+        or (c and ctx.user["id"] == c["instructor_id"])
+    ):
+        bad("Accès refusé", 403)
+    ex("DELETE FROM discussions WHERE id=?", (d["id"],))
+    return {"ok": True}
+
+
+@route("GET", "/api/staff/messages", ("formateur", "admin"))
+def api_staff_msgs(ctx):
+    if ctx.user["role"] == "formateur":
+        iid = ctx.user["id"]
+        msgs = q(
+            "SELECT m.id, m.instructor_id, m.sender_id, m.body, m.created_at, "
+            "u.name AS sender_name, u.role AS sender_role "
+            "FROM staff_messages m JOIN users u ON u.id=m.sender_id "
+            "WHERE m.instructor_id=? ORDER BY m.id ASC LIMIT 300",
+            (iid,),
+        )
+        for m in msgs:
+            m["can_delete"] = m["sender_id"] == ctx.user["id"]
+        return {"instructor_id": iid, "messages": msgs}
+    # admin
+    threads = q(
+        "SELECT u.id, u.name, u.email, u.status, "
+        "(SELECT COUNT(*) FROM staff_messages m WHERE m.instructor_id=u.id) AS count, "
+        "(SELECT MAX(m.created_at) FROM staff_messages m WHERE m.instructor_id=u.id) AS last_at, "
+        "(SELECT m2.body FROM staff_messages m2 WHERE m2.instructor_id=u.id ORDER BY m2.id DESC LIMIT 1) AS last_body "
+        "FROM users u WHERE u.role='formateur' OR u.id IN (SELECT DISTINCT instructor_id FROM staff_messages) "
+        "ORDER BY COALESCE((SELECT MAX(m.id) FROM staff_messages m WHERE m.instructor_id=u.id), 0) DESC, u.id DESC"
+    )
+    sel = ctx.query.get("instructor_id", "")
+    iid = int(sel) if sel.isdigit() else (threads[0]["id"] if threads else 0)
+    msgs = []
+    if iid:
+        msgs = q(
+            "SELECT m.id, m.instructor_id, m.sender_id, m.body, m.created_at, "
+            "u.name AS sender_name, u.role AS sender_role "
+            "FROM staff_messages m JOIN users u ON u.id=m.sender_id "
+            "WHERE m.instructor_id=? ORDER BY m.id ASC LIMIT 300",
+            (iid,),
+        )
+        for m in msgs:
+            m["can_delete"] = True
+    return {"threads": threads, "instructor_id": iid, "messages": msgs}
+
+
+@route("POST", "/api/staff/messages", ("formateur", "admin"))
+def api_staff_msg_add(ctx):
+    body = ctx.s("body", maxlen=2000)
+    if len(body) < 1:
+        bad("Écrivez un message")
+    if ctx.user["role"] == "formateur":
+        iid = ctx.user["id"]
+    else:
+        iid = ctx.i("instructor_id")
+        if not iid or not q1("SELECT 1 FROM users WHERE id=?", (iid,)):
+            bad("Choisissez un formateur valide")
+    mid = ex(
+        "INSERT INTO staff_messages(instructor_id,sender_id,body,created_at) VALUES(?,?,?,?)",
+        (iid, ctx.user["id"], body, now()),
+    )
+    return {"id": mid}
+
+
+@route("DELETE", r"/api/staff/messages/(\d+)", ("formateur", "admin"))
+def api_staff_msg_del(ctx, mid):
+    m = q1("SELECT id, sender_id FROM staff_messages WHERE id=?", (int(mid),))
+    if not m:
+        bad("Message introuvable", 404)
+    if ctx.user["role"] != "admin" and m["sender_id"] != ctx.user["id"]:
+        bad("Accès refusé", 403)
+    ex("DELETE FROM staff_messages WHERE id=?", (m["id"],))
     return {"ok": True}
 
 

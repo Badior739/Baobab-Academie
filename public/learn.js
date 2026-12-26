@@ -60,7 +60,7 @@ function drawPlayer(c, which) {
   let cur = null;
   if (which && /^\d+$/.test(which)) cur = all.find(l => l.id === +which);
   if (!cur && !which) cur = all.find(l => !done.has(l.id)) || all[0];
-  const mode = which === 'quiz' ? 'quiz' : which === 'fin' ? 'fin' : 'lesson';
+  const mode = which === 'quiz' ? 'quiz' : which === 'fin' ? 'fin' : which === 'discussions' ? 'discussions' : 'lesson';
   const pct = c.progress.total ? Math.round(100 * done.size / c.progress.total) : 0;
   const hr = l => `#/apprendre/${c.id}/${l.id}`;
   const ck = ok => `<span class="ck">${ok ? ico('check', 12) : ''}</span>`;
@@ -68,7 +68,8 @@ function drawPlayer(c, which) {
     ${c.sections.map(s => `<div class="p-sec">${esc(s.title)}</div>${s.lessons.map(l => `<a class="pl ${done.has(l.id) ? 'done' : ''} ${mode === 'lesson' && cur && cur.id === l.id ? 'cur' : ''}" href="${hr(l)}">${ck(done.has(l.id))}<span style="flex:1">${esc(l.title)}<span class="sm">${ico(lessonIco(l.type))}${l.type === 'video' ? 'Vidéo' : l.type === 'document' ? 'Document' : 'Lecture'}${l.duration ? ', ' + dur(l.duration) : ''}</span></span></a>`).join('')}`).join('')}
     <div style="height:10px"></div>
     ${c.has_quiz ? `<a class="pl ${mode === 'quiz' ? 'cur' : ''}" href="#/apprendre/${c.id}/quiz">${ck(c.cert.quiz_ok)}<span>Quiz final</span></a>` : ''}
-    <a class="pl ${mode === 'fin' ? 'cur' : ''}" href="#/apprendre/${c.id}/fin">${ck(c.cert.certificate)}<span>Certificat et avis</span></a></aside>`;
+    <a class="pl ${mode === 'fin' ? 'cur' : ''}" href="#/apprendre/${c.id}/fin">${ck(c.cert.certificate)}<span>Certificat et avis</span></a>
+    <a class="pl ${mode === 'discussions' ? 'cur' : ''}" href="#/apprendre/${c.id}/discussions">${ico('chat', 16)}<span>Discussions / Q&amp;R</span></a></aside>`;
   const head = `<div class="row spread mb"><div><a class="small tlink" href="#/mes-formations" style="font-weight:600">${ico('left', 14)}Mes formations</a><h2 style="margin:6px 0 0;font-size:1.5rem">${esc(c.title)}</h2></div>
     <div style="min-width:200px"><div class="small muted" style="margin-bottom:6px"><b style="color:var(--forest)">${pct} %</b> terminé</div><div class="prog"><i style="width:${pct}%"></i></div></div></div>`;
   let main = '';
@@ -86,6 +87,7 @@ function drawPlayer(c, which) {
         <button class="btn gold" id="next">${next ? 'Leçon suivante' : (c.has_quiz ? 'Passer au quiz' : 'Terminer')}${ico('arrow', 16)}</button></div></div>`;
     }
   } else if (mode === 'quiz') main = head + '<div id="quizbox"><div class="loading"><span class="spin"></span></div></div>';
+  else if (mode === 'discussions') main = head + '<div id="discbox"><div class="loading"><span class="spin"></span></div></div>';
   else {
     const ce = c.cert, li = (ok, t) => `<li style="display:flex;gap:10px;align-items:center;margin:8px 0"><span style="color:${ok ? 'var(--green)' : '#b9c3bc'}">${ico(ok ? 'check' : 'clock', 20)}</span>${t}</li>`;
     main = head + `<div class="card pad mb"><h3 style="display:flex;gap:10px;align-items:center">${ico('award', 24)}Votre certificat</h3>
@@ -105,6 +107,7 @@ function drawPlayer(c, which) {
     $('#next').onclick = e => busy(e.currentTarget, async () => { if (!done.has(cur.id)) await setDone(true); if (next) go(hr(next)); else go(`#/apprendre/${c.id}/${c.has_quiz ? 'quiz' : 'fin'}`); });
   }
   if (mode === 'quiz') loadQuiz(c);
+  if (mode === 'discussions') loadDiscussions(c);
   if (mode === 'fin') {
     const mk = $('#mkcert');
     if (mk) mk.onclick = e => busy(e.currentTarget, async () => { try { const r = await api(`/courses/${c.id}/certificate`, { method: 'POST', body: {} }); go('#/certificat/' + r.cert.code); } catch (x) { toast(x.message, 'err'); } });
@@ -191,3 +194,44 @@ on(/^\/profil$/, async () => {
     });
   };
 });
+
+/* === BATCH 9 DISCUSSIONS UI === */
+async function loadDiscussions(c) {
+  const box = $('#discbox');
+  if (!box) return;
+  let dData;
+  try { dData = await api(`/courses/${c.id}/discussions`); }
+  catch (x) { box.innerHTML = `<div class="card empty">${esc(x.message)}</div>`; return; }
+  const badgeRole = m => m.is_instructor ? '<span class="badge gold">Formateur</span>' : (m.author_role === 'admin' ? '<span class="badge green">Équipe</span>' : '');
+  const msgHTML = (m, isReply = false) => `<div class="${isReply ? 'mt' : 'card pad mb'}" style="${isReply ? 'margin-left:20px;padding:12px 14px;background:var(--mist);border-radius:12px;border:1px solid var(--line)' : ''}">
+    <div class="row spread" style="gap:8px;flex-wrap:wrap"><div class="row" style="gap:8px;flex-wrap:wrap"><b>${esc(m.author_name)}</b>${badgeRole(m)}<span class="muted small">${fdate(m.created_at)}</span></div>${m.can_delete ? `<button class="btn sm ghost" data-ddel="${m.id}">Supprimer</button>` : ''}</div>
+    <p style="margin:8px 0 0;white-space:pre-wrap">${esc(m.body)}</p>
+    ${!isReply ? `<div class="mt">${(m.replies || []).map(r => msgHTML(r, true)).join('')}</div>
+      <form class="row mt" data-rform="${m.id}" style="gap:8px;flex-wrap:wrap"><input name="body" required maxlength="2000" placeholder="Répondre à cette question…" style="flex:1;min-width:200px"><button class="btn sm ghost">Répondre</button></form>` : ''}
+  </div>`;
+  box.innerHTML = `<div class="card pad mb"><h3>Poser une question</h3>
+    <form id="dform"><textarea name="body" required minlength="2" maxlength="2000" placeholder="Posez une question au formateur ou partagez un conseil avec les autres apprenants…"></textarea><div class="mt"><button class="btn dark">Publier la question</button></div></form></div>
+    <h3>Fils de discussion (${dData.discussions.length})</h3>
+    ${dData.discussions.length ? dData.discussions.map(m => msgHTML(m, false)).join('') : '<div class="card empty">Aucune question pour le moment. Lancez la discussion !</div>'}`;
+  $('#dform').onsubmit = e => {
+    e.preventDefault();
+    const body = e.target.body.value.trim();
+    busy($('button', e.target), async () => {
+      try { await api(`/courses/${c.id}/discussions`, { method: 'POST', body: { body } }); toast('Question publiée', 'ok'); loadDiscussions(c); }
+      catch (x) { toast(x.message, 'err'); }
+    });
+  };
+  $$('[data-rform]', box).forEach(f => f.onsubmit = e => {
+    e.preventDefault();
+    const body = f.body.value.trim();
+    busy($('button', f), async () => {
+      try { await api(`/courses/${c.id}/discussions`, { method: 'POST', body: { parent_id: +f.dataset.rform, body } }); toast('Réponse publiée', 'ok'); loadDiscussions(c); }
+      catch (x) { toast(x.message, 'err'); }
+    });
+  });
+  $$('[data-ddel]', box).forEach(b => b.onclick = async () => {
+    if (!confirm('Supprimer ce message ?')) return;
+    try { await api('/discussions/' + b.dataset.ddel, { method: 'DELETE' }); toast('Message supprimé', 'ok'); loadDiscussions(c); }
+    catch (x) { toast(x.message, 'err'); }
+  });
+}
