@@ -252,7 +252,10 @@ async function adminBadges() {
 
 on(/^\/admin$/, async () => {
   if (!need('admin')) return;
-  const { s, b, error } = await adminBadges();
+  const [{ s, b, error }, an] = await Promise.all([
+    adminBadges(),
+    api('/admin/analytics').catch(() => ({ today: 0, last7: 0, last30: 0, views30: 0, enrollments30: 0, conversion30: 0, days: [], top_viewed: [] }))
+  ]);
   if (!s) {
     dashLayout('admin', '', `<h1>Tableau de bord</h1><div class="err"><b>Impossible de charger l'administration.</b> ${esc(error || 'Erreur serveur.')}</div><button class="btn mt" onclick="route()">Réessayer</button>`, b);
     return;
@@ -260,9 +263,12 @@ on(/^\/admin$/, async () => {
   const max = Math.max(1, ...s.days.map(d => d.n));
   dashLayout('admin', '', `<h1>Tableau de bord</h1>
     ${s.pending_courses + s.pending_payments + s.pending_instructors ? `<div class="warn"><b>À traiter :</b> ${s.pending_courses} formation(s) à valider · ${s.pending_payments} paiement(s) · ${s.pending_instructors} formateur(s) à approuver</div>` : ''}
+    <div class="kpis">${kpi(an.today || 0, 'Visiteurs aujourd\'hui', 'gold')}${kpi(an.last7 || 0, 'Visiteurs (7 j)')}${kpi(an.last30 || 0, 'Visiteurs (30 j)')}${kpi(an.views30 || 0, 'Pages vues (30 j)')}${kpi((an.conversion30 || 0) + ' %', 'Conversion (30 j)')}</div>
     <div class="kpis">${kpi((s.users.apprenant || 0), 'Apprenants')}${kpi((s.users.formateur || 0), 'Formateurs')}${kpi(s.courses.publie || 0, 'Formations publiées')}${kpi(s.enrollments, 'Inscriptions')}${kpi(s.certificates, 'Certificats délivrés')}</div>
     <div class="kpis">${kpi(num(s.gross) + ' FCFA', 'Ventes totales')}${kpi(num(s.platform) + ' FCFA', 'Commission plateforme', 'gold')}${kpi(num(s.instructors_share) + ' FCFA', 'Part des formateurs')}</div>
+    <div class="card chartbox mb"><h3>Visiteurs uniques des 14 derniers jours</h3>${barChart(an.days || [])}</div>
     <div class="card chartbox mb"><h3>Inscriptions des 14 derniers jours</h3>${barChart(s.days)}</div>
+    <div class="card pad mb"><h3>Formations les plus consultées (30 j)</h3>${(an.top_viewed || []).length ? `<table><tr><th>Formation</th><th>Visiteurs</th><th>Pages vues</th><th>Inscriptions</th></tr>${an.top_viewed.map(c => `<tr><td><a href="#/cours/${c.id}">${esc(c.title)}</a></td><td><b>${c.visitors || 0}</b></td><td>${c.views || 0}</td><td>${c.students || 0}</td></tr>`).join('')}</table>` : '<p class="muted">Aucune visite enregistrée pour le moment.</p>'}</div>
     <div class="card pad"><h3>Formations les plus suivies</h3>${s.top.length ? `<table>${s.top.map(c => `<tr><td><a href="#/cours/${c.id}">${esc(c.title)}</a></td><td>${esc(c.instructor_name)}</td><td>${c.students} apprenant(s)</td></tr>`).join('')}</table>` : '<p class="muted">Aucune formation publiée.</p>'}</div>`, b);
 });
 

@@ -685,7 +685,7 @@ function trackPageView(path) {
   try {
     fetch('/api/track', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'baobab' },
       body: JSON.stringify({ path }),
       keepalive: true,
     }).catch(() => {});
