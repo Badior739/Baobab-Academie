@@ -78,7 +78,7 @@ function drawPlayer(c, which) {
     else {
       const idx = all.indexOf(cur), prev = all[idx - 1], next = all[idx + 1];
       const body = cur.type === 'video' ? videoEmbed(cur.content)
-        : cur.type === 'document' ? `<div class="card pad center"><div class="empty" style="padding:20px"><div class="ill">${ico('file', 36)}</div><p>Document à consulter</p>${cur.content ? `<a class="btn" target="_blank" rel="noopener" href="${esc(cur.content)}">Ouvrir le document ${ico('arrow-ur', 16)}</a>` : '<p class="muted">Aucun fichier.</p>'}</div></div>`
+        : cur.type === 'document' ? `<div class="card pad center"><div class="empty" style="padding:20px"><div class="ill">${ico('file', 36)}</div><p>Document à consulter</p>${safeUrl(cur.content) ? `<a class="btn" target="_blank" rel="noopener noreferrer" href="${esc(safeUrl(cur.content))}">Ouvrir le document ${ico('arrow-ur', 16)}</a>` : '<p class="muted">Aucun fichier valide.</p>'}</div></div>`
           : `<div class="lesson-text">${md(cur.content || 'Contenu à venir.')}</div>`;
       main = `${head}<h3 style="font-size:1.35rem">${esc(cur.title)}</h3>${body}
       <div class="row spread mt2">

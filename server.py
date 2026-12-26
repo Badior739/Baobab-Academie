@@ -368,6 +368,18 @@ def own_course(ctx, cid):
     return c
 
 
+def _safe_url(url):
+    u = (url or "").strip()
+    if not u:
+        return ""
+    if u.startswith("/") and not u.startswith("//"):
+        return u
+    low = u.lower()
+    if low.startswith("https://") or low.startswith("http://"):
+        return u
+    return ""
+
+
 def clean_course_fields(ctx):
     title = ctx.s("title", maxlen=150)
     if len(title) < 5:
@@ -382,7 +394,7 @@ def clean_course_fields(ctx):
     return dict(title=title, subtitle=ctx.s("subtitle", maxlen=200), description=ctx.s("description", maxlen=10000),
                 objectives=ctx.s("objectives", maxlen=3000), category_id=cat, price=price, level=level,
                 language=ctx.s("language", "Français", 40) or "Français",
-                cover_color=ctx.i("cover_color") % 8, cover_url=ctx.s("cover_url", maxlen=300))
+                cover_color=ctx.i("cover_color") % 8, cover_url=_safe_url(ctx.s("cover_url", maxlen=300)))
 
 
 def earnings(instructor_id=None):
@@ -471,7 +483,7 @@ def api_logout(ctx):
     tok = ctx.h.get_cookie("bs")
     if tok:
         ex("DELETE FROM sessions WHERE token=?", (sha(tok),))
-    ctx.h.set_cookie = "bs=; Path=/; HttpOnly; Max-Age=0"
+    ctx.h.set_cookie = "bs=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0" + ("; Secure" if SECURE_COOKIE else "")
     return {"ok": True}
 
 
@@ -1097,6 +1109,14 @@ def api_upload_imgbb(ctx):
         bad("Format d'image base64 invalide.")
     if len(decoded) <= 0 or len(decoded) > 1_450_000:
         bad("Image trop lourde (max 1,4 Mo). Compressez-la en WebP ou JPG.", 413)
+    if not (
+        decoded.startswith(b"\x89PNG\r\n\x1a\n")
+        or decoded.startswith(b"\xff\xd8\xff")
+        or decoded.startswith(b"GIF87a")
+        or decoded.startswith(b"GIF89a")
+        or (decoded.startswith(b"RIFF") and decoded[8:12] == b"WEBP")
+    ):
+        bad("Format d'image non supporté (JPG, PNG, GIF ou WebP uniquement).", 400)
     name = re.sub(r"[^a-zA-Z0-9_-]", "_", (ctx.s("name", "cover", 60).rsplit(".", 1)[0] or "cover"))[:40]
     payload = urllib.parse.urlencode({"key": key, "image": raw_b64, "name": name}).encode("utf-8")
     req = urllib.request.Request(

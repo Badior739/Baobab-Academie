@@ -3,6 +3,7 @@
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const safeUrl = u => { const s = String(u || '').trim(); return (s.startsWith('/') && !s.startsWith('//')) || /^https?:\/\//i.test(s) ? s : ''; };
 const STATIC_CATEGORIES = [
   { id: 1, name: 'Informatique & Numérique', icon: 'laptop', courses: 0 },
   { id: 2, name: 'Menuiserie & Bois', icon: 'square', courses: 0 },
@@ -78,7 +79,9 @@ function videoEmbed(url) {
     return `<div class="video"><iframe src="https://player.vimeo.com/video/${m[1]}" allowfullscreen></iframe></div>`;
   if (url.startsWith('/media/'))
     return `<div class="video"><video controls controlsList="nodownload" preload="metadata" src="${esc(url)}"></video></div>`;
-  return `<div class="card pad"><p>Cette vidéo est hébergée sur un autre site.</p><a class="btn" href="${esc(url)}" target="_blank" rel="noopener">Ouvrir la vidéo ${ico('arrow-ur', 16)}</a></div>`;
+  const su = safeUrl(url);
+  if (!su) return '<div class="empty"><p>Lien vidéo invalide.</p></div>';
+  return `<div class="card pad"><p>Cette vidéo est hébergée sur un autre site.</p><a class="btn" href="${esc(su)}" target="_blank" rel="noopener noreferrer">Ouvrir la vidéo ${ico('arrow-ur', 16)}</a></div>`;
 }
 
 const LOGO = `<svg viewBox="0 0 48 48" aria-hidden="true"><rect width="48" height="48" rx="13" fill="#0A2A20"/><path d="M19.5 37c1.5-3.4 2.1-7.2 1.7-11.6h5.6c-.4 4.4.2 8.2 1.7 11.6z" fill="#F4B22B"/><path d="M24 27v-7M24 25l-8-7M24 25l8-7M24 22l-3.5-9M24 22l3.5-9" stroke="#F4B22B" stroke-width="2.3" stroke-linecap="round" fill="none"/><circle cx="14.5" cy="15.5" r="4.2" fill="#F4B22B"/><circle cx="21" cy="11" r="4.4" fill="#F4B22B"/><circle cx="27.5" cy="11" r="4.4" fill="#F4B22B"/><circle cx="34" cy="15.5" r="4.2" fill="#F4B22B"/><path d="M7 41.5l3-3 3 3 3-3 3 3 3-3 3 3 3-3 3 3 3-3 3 3 3-3 3 3" stroke="#C8472B" stroke-width="2.2" fill="none" stroke-linejoin="round"/></svg>`;
@@ -87,7 +90,8 @@ const LOGO = `<svg viewBox="0 0 48 48" aria-hidden="true"><rect width="48" heigh
 function coverHTML(c, o = {}) {
   const lv = o.level === false ? '' : `<span class="lv">${LEVELS[c.level] || ''}</span>`;
   const chip = `<span class="ci">${ico(catIcon(c), 22)}</span>`;
-  if (c.cover_url) return `<span class="cover img" style="background-image:url('${esc(c.cover_url)}')">${chip}${lv}</span>`;
+  const cu = safeUrl(c.cover_url);
+  if (cu) return `<span class="cover img" style="background-image:url('${esc(cu)}')">${chip}${lv}</span>`;
   return `<span class="cover" style="${patBG(patFor(c), c.cover_color || 0)}">${chip}${lv}</span>`;
 }
 
@@ -508,7 +512,7 @@ on(/^\/cours\/(\d+)$/, async ([id]) => {
   const openPrev = async (lid) => {
     try {
       const l = await api('/lessons/' + lid);
-      modal(`<h3>${esc(l.title)}</h3>${l.type === 'video' ? videoEmbed(l.content) : l.type === 'document' ? `<a class="btn" target="_blank" href="${esc(l.content)}">Ouvrir le document</a>` : `<div class="lesson-text">${md(l.content)}</div>`}<div class="right mt"><button class="btn ghost" onclick="closeModal()">Fermer</button></div>`, { wide: true });
+      modal(`<h3>${esc(l.title)}</h3>${l.type === 'video' ? videoEmbed(l.content) : l.type === 'document' ? (safeUrl(l.content) ? `<a class="btn" target="_blank" rel="noopener noreferrer" href="${esc(safeUrl(l.content))}">Ouvrir le document</a>` : '<p class="muted">Lien de document invalide.</p>') : `<div class="lesson-text">${md(l.content)}</div>`}<div class="right mt"><button class="btn ghost" onclick="closeModal()">Fermer</button></div>`, { wide: true });
     } catch (e) { toast(e.message, 'err'); }
   };
   $$('[data-prev]').forEach(el => {
