@@ -53,7 +53,7 @@ CREATE TABLE IF NOT EXISTS enrollments(
   id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   course_id INTEGER NOT NULL REFERENCES courses(id) ON DELETE CASCADE, status TEXT NOT NULL,
   amount INTEGER DEFAULT 0, commission_pct INTEGER DEFAULT 20, method TEXT DEFAULT '', reference TEXT DEFAULT '',
-  created_at TEXT NOT NULL, UNIQUE(user_id, course_id));
+  reject_reason TEXT DEFAULT '', created_at TEXT NOT NULL, UNIQUE(user_id, course_id));
 CREATE TABLE IF NOT EXISTS progress(
   user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   lesson_id INTEGER NOT NULL REFERENCES lessons(id) ON DELETE CASCADE, PRIMARY KEY(user_id, lesson_id));
@@ -82,6 +82,11 @@ CREATE INDEX IF NOT EXISTS i_sections ON sections(course_id);
 CREATE INDEX IF NOT EXISTS i_lessons ON lessons(section_id);
 CREATE INDEX IF NOT EXISTS i_enr_user ON enrollments(user_id);
 CREATE INDEX IF NOT EXISTS i_enr_course ON enrollments(course_id);
+CREATE TABLE IF NOT EXISTS page_views(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, day TEXT NOT NULL, path TEXT NOT NULL,
+  course_id INTEGER REFERENCES courses(id) ON DELETE SET NULL,
+  visitor_hash TEXT NOT NULL, created_at TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS i_pv_day_path ON page_views(day, path);
 CREATE TABLE IF NOT EXISTS discussions(
   id INTEGER PRIMARY KEY AUTOINCREMENT, course_id INTEGER NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
   user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -167,7 +172,7 @@ def ex(sql, args=()):
     postgres = bool(os.environ.get("DATABASE_URL"))
     if postgres:
         match = re.match(r"\s*INSERT\s+INTO\s+([a-z_]+)", sql, re.I)
-        if match and match.group(1).lower() in {"users", "categories", "courses", "sections", "lessons", "enrollments", "quiz_attempts", "payouts", "discussions", "staff_messages"} and "RETURNING" not in sql.upper():
+        if match and match.group(1).lower() in {"users", "categories", "courses", "sections", "lessons", "enrollments", "quiz_attempts", "payouts", "discussions", "staff_messages", "page_views"} and "RETURNING" not in sql.upper():
             sql += " RETURNING id"
     try:
         cur = c.execute(_sql(sql), args)
@@ -1255,7 +1260,7 @@ def api_a_payments(ctx):
         conds.append("(LOWER(u.name) LIKE LOWER(?) OR LOWER(e.reference) LIKE LOWER(?) OR LOWER(c.title) LIKE LOWER(?))")
         args += [f"%{qs}%"] * 3
     where = (" WHERE " + " AND ".join(conds)) if conds else ""
-    return {"payments": q("SELECT e.id,e.status,e.amount,e.method,e.reference,e.created_at,e.commission_pct,u.name AS learner,u.phone,"
+    return {"payments": q("SELECT e.id,e.status,e.amount,e.method,e.reference,e.reject_reason,e.created_at,e.commission_pct,u.name AS learner,u.phone,"
                           "c.title,i.name AS instructor FROM enrollments e JOIN users u ON u.id=e.user_id JOIN courses c ON c.id=e.course_id "
                           "JOIN users i ON i.id=c.instructor_id" + where +
                           " ORDER BY CASE e.status WHEN 'en_attente' THEN 0 ELSE 1 END, e.id DESC LIMIT 300", args)}
@@ -1269,7 +1274,8 @@ def api_a_pay_decision(ctx, eid):
     d = ctx.s("decision")
     if d not in ("valide", "refuse"):
         bad("Décision inconnue")
-    ex("UPDATE enrollments SET status=? WHERE id=?", (d, e["id"]))
+    reason = ctx.s("note", maxlen=300) if d == "refuse" else ""
+    ex("UPDATE enrollments SET status=?, reject_reason=? WHERE id=?", (d, reason, e["id"]))
     return {"ok": True}
 
 
@@ -1565,6 +1571,92 @@ def api_staff_msg_del(ctx, mid):
         bad("Accès refusé", 403)
     ex("DELETE FROM staff_messages WHERE id=?", (m["id"],))
     return {"ok": True}
+
+
+
+# === BATCH 11 ADMIN & ANALYTICS ===
+@route("POST", "/api/track")
+def api_track(ctx):
+    raw_path = ctx.s("path", "/", 200).strip() or "/"
+    if not raw_path.startswith("/"):
+        raw_path = "/" + raw_path
+    low = raw_path.lower()
+    if low.startswith(("/admin", "/formateur", "/apprendre", "/api/")):
+        return {"ok": True, "ignored": True}
+    clean_path = raw_path.split("?", 1)[0][:120] or "/"
+    cid = None
+    m = re.match(r"^/cours/(\d+)", clean_path)
+    if m:
+        candidate = int(m.group(1))
+        if q1("SELECT 1 FROM courses WHERE id=?", (candidate,)):
+            cid = candidate
+    day = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
+    ip = (ctx.h.headers.get("X-Forwarded-For") or "").split(",")[0].strip() or getattr(ctx.h, "client_address", ("unknown", 0))[0]
+    ua = (ctx.h.headers.get("User-Agent") or "")[:200]
+    salt = os.environ.get("ANALYTICS_SALT", "sfa-pv-salt")
+    vhash = hashlib.sha256(f"{day}|{ip}|{ua}|{salt}".encode("utf-8")).hexdigest()[:20]
+    try:
+        ex("INSERT INTO page_views(day,path,course_id,visitor_hash,created_at) VALUES(?,?,?,?,?)",
+           (day, clean_path, cid, vhash, now()))
+    except Exception:
+        return {"ok": False}
+    return {"ok": True}
+
+
+@route("GET", "/api/admin/analytics", "admin")
+def api_a_analytics(ctx):
+    now_utc = datetime.datetime.now(datetime.timezone.utc)
+    today = now_utc.strftime("%Y-%m-%d")
+    d7 = (now_utc - datetime.timedelta(days=6)).strftime("%Y-%m-%d")
+    d14 = (now_utc - datetime.timedelta(days=13)).strftime("%Y-%m-%d")
+    d30 = (now_utc - datetime.timedelta(days=29)).strftime("%Y-%m-%d")
+    uv_today = q1("SELECT COUNT(DISTINCT visitor_hash) AS n FROM page_views WHERE day=?", (today,))["n"]
+    uv_7 = q1("SELECT COUNT(DISTINCT visitor_hash) AS n FROM page_views WHERE day>=?", (d7,))["n"]
+    uv_30 = q1("SELECT COUNT(DISTINCT visitor_hash) AS n FROM page_views WHERE day>=?", (d30,))["n"]
+    views_30 = q1("SELECT COUNT(*) AS n FROM page_views WHERE day>=?", (d30,))["n"]
+    enr_30 = q1("SELECT COUNT(*) AS n FROM enrollments WHERE status='valide' AND substr(created_at,1,10)>=?", (d30,))["n"]
+    conv_30 = round((100.0 * enr_30 / uv_30), 1) if uv_30 else 0.0
+    days = q(
+        "SELECT day AS d, COUNT(DISTINCT visitor_hash) AS n, COUNT(*) AS views "
+        "FROM page_views WHERE day>=? GROUP BY day ORDER BY day",
+        (d14,),
+    )
+    top_viewed = q(
+        "SELECT c.id, c.title, COUNT(pv.id) AS views, COUNT(DISTINCT pv.visitor_hash) AS visitors, "
+        "(SELECT COUNT(*) FROM enrollments e WHERE e.course_id=c.id AND e.status='valide') AS students "
+        "FROM courses c LEFT JOIN page_views pv ON pv.course_id=c.id AND pv.day>=? "
+        "WHERE c.status='publie' GROUP BY c.id, c.title ORDER BY visitors DESC, views DESC LIMIT 6",
+        (d30,),
+    )
+    return {
+        "today": uv_today,
+        "last7": uv_7,
+        "last30": uv_30,
+        "views30": views_30,
+        "enrollments30": enr_30,
+        "conversion30": conv_30,
+        "days": days,
+        "top_viewed": top_viewed,
+    }
+
+
+@route("GET", "/api/admin/discussions", "admin")
+def api_a_discussions(ctx):
+    search = ctx.query.get("q", "").strip()
+    conds, args = [], []
+    if search:
+        like = f"%{search}%"
+        conds.append("(LOWER(d.body) LIKE LOWER(?) OR LOWER(u.name) LIKE LOWER(?) OR LOWER(c.title) LIKE LOWER(?))")
+        args.extend([like, like, like])
+    where = (" WHERE " + " AND ".join(conds)) if conds else ""
+    rows = q(
+        "SELECT d.id, d.course_id, d.user_id, d.parent_id, d.body, d.created_at, "
+        "u.name AS author_name, u.role AS author_role, c.title AS course_title "
+        "FROM discussions d JOIN users u ON u.id=d.user_id JOIN courses c ON c.id=d.course_id"
+        + where + " ORDER BY d.id DESC LIMIT 120",
+        tuple(args),
+    )
+    return {"discussions": rows}
 
 
 # ---------------------------------------------------------------- données de démonstration

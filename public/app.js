@@ -214,6 +214,7 @@ let _routeId = 0;
 async function route() {
   closeModal();
   const { path, query } = parseHash();
+  trackPageView(path);
   $('#navlinks')?.classList.remove('open');
   const id = ++_routeId;
   for (const [re, fn] of ROUTES) {
@@ -674,3 +675,19 @@ async function boot() {
   route();
 }
 addEventListener('DOMContentLoaded', () => setTimeout(boot, 0));
+
+/* === BATCH 11 TRACKING === */
+let _lastTracked = '';
+function trackPageView(path) {
+  if (!path || /^\/(admin|formateur|apprendre)\b/i.test(path)) return;
+  if (_lastTracked === path) return;
+  _lastTracked = path;
+  try {
+    fetch('/api/track', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path }),
+      keepalive: true,
+    }).catch(() => {});
+  } catch (_) {}
+}
