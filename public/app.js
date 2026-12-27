@@ -74,7 +74,7 @@ function videoEmbed(url) {
   if (!url) return '<div class="empty"><p>Aucune vidéo pour cette leçon.</p></div>';
   let m;
   if ((m = url.match(/(?:youtube\.com\/watch\?v=|youtu\.be\/|youtube\.com\/embed\/)([\w-]{11})/)))
-    return `<div class="video"><iframe src="https://www.youtube-nocookie.com/embed/${m[1]}" allowfullscreen allow="accelerometer; encrypted-media; picture-in-picture"></iframe></div>`;
+    return `<div class="video video-shield" oncontextmenu="return false"><iframe src="https://www.youtube-nocookie.com/embed/${m[1]}?rel=0&amp;modestbranding=1&amp;iv_load_policy=3&amp;playsinline=1&amp;fs=0" allowfullscreen allow="accelerometer; encrypted-media; picture-in-picture"></iframe><div class="yt-block-top" aria-hidden="true"></div><div class="yt-block-br" aria-hidden="true"></div></div>`;
   if ((m = url.match(/vimeo\.com\/(\d+)/)))
     return `<div class="video"><iframe src="https://player.vimeo.com/video/${m[1]}" allowfullscreen></iframe></div>`;
   if (url.startsWith('/media/'))
@@ -216,11 +216,18 @@ async function route() {
   const { path, query } = parseHash();
   trackPageView(path);
   $('#navlinks')?.classList.remove('open');
+  if (S.cfg?.settings?.maintenance_mode === '1' && S.user?.role !== 'admin' && path !== '/connexion' && path !== '/reinitialiser') {
+    document.body.dataset.hero = '';
+    document.body.dataset.page = 'auth';
+    const msg = S.cfg?.settings?.maintenance_message || 'Nous effectuons une courte maintenance pour améliorer votre expérience. Nous revenons très vite !';
+    view(`<div class="maint-wrap"><div class="maint-card">${LOGO}<h1>Maintenance en cours</h1><p class="muted">${esc(msg)}</p><div class="maint-bar"><i></i><i></i><i></i></div><a class="small muted" href="#/connexion">Accès administration</a></div></div>`, { page: 'auth', dark: true });
+    return;
+  }
   const id = ++_routeId;
   for (const [re, fn] of ROUTES) {
     const m = path.match(re);
     if (!m) continue;
-    const t = setTimeout(() => { if (id === _routeId && _paintedRouteId !== id) { document.body.dataset.hero = ''; document.body.dataset.page = ''; $('#app').innerHTML = '<div class="loading"><span class="spin"></span></div>'; } }, 220);
+    const t = setTimeout(() => { if (id === _routeId && _paintedRouteId !== id) { document.body.dataset.hero = ''; document.body.dataset.page = ''; $('#app').innerHTML = '<div class="loading"><div class="sfa-loader" role="status" aria-label="Chargement"><span></span><span></span><span></span></div></div>'; } }, 220);
     try { await fn(m.slice(1), query); }
     catch (e) {
       if (id !== _routeId) return;

@@ -608,3 +608,25 @@ footer .f-mail{display:inline;padding:0;overflow-wrap:anywhere;word-break:break-
 .cert-preview{background:linear-gradient(135deg,#ffffff 0%,#f6f8f4 100%);border:2px solid var(--sun);border-radius:18px;padding:24px 26px;position:relative;overflow:hidden;box-shadow:0 18px 40px -28px rgba(10,42,32,.35)}
 .cert-top{display:flex;align-items:center;gap:9px;font-size:.78rem;font-weight:800;letter-spacing:.08em;color:var(--green);margin-bottom:10px}
 .cert-title{font-family:var(--ff-d);font-size:1.38rem;line-height:1.2;color:var(--forest)}
+
+/* === BATCH 15 POLISH === */
+.sfa-loader{display:inline-flex;align-items:center;gap:8px;height:40px}
+.sfa-loader span{width:10px;height:28px;border-radius:999px;animation:sfaWave 1s ease-in-out infinite}
+.sfa-loader span:nth-child(1){background:#0A2A20;animation-delay:0s}
+.sfa-loader span:nth-child(2){background:#F4B22B;animation-delay:.14s}
+.sfa-loader span:nth-child(3){background:#C8472B;animation-delay:.28s}
+@keyframes sfaWave{0%,100%{transform:scaleY(.45);opacity:.55}50%{transform:scaleY(1.1);opacity:1}}
+
+.video-shield{position:relative;overflow:hidden;user-select:none}
+.video-shield .yt-block-top{position:absolute;top:0;left:0;right:0;height:62px;z-index:4;background:transparent;cursor:default}
+.video-shield .yt-block-br{position:absolute;right:0;bottom:0;width:112px;height:44px;z-index:4;background:transparent;cursor:default}
+
+.maint-wrap{min-height:80vh;display:flex;align-items:center;justify-content:center;padding:32px 16px}
+.maint-card{max-width:480px;width:100%;text-align:center;background:#fff;border:1px solid var(--line);border-radius:22px;padding:40px 28px;box-shadow:0 18px 48px rgba(10,42,32,.08)}
+.maint-card svg{width:64px;height:64px;margin:0 auto 14px;display:block}
+.maint-card h1{margin:0 0 10px;font-size:1.65rem;color:var(--forest)}
+.maint-bar{display:flex;gap:6px;justify-content:center;margin:22px 0 18px}
+.maint-bar i{display:block;width:28px;height:5px;border-radius:999px;animation:sfaWave 1.2s ease-in-out infinite}
+.maint-bar i:nth-child(1){background:#0A2A20}
+.maint-bar i:nth-child(2){background:#F4B22B;animation-delay:.18s}
+.maint-bar i:nth-child(3){background:#C8472B;animation-delay:.36s}

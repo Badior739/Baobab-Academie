@@ -114,6 +114,8 @@ DEFAULT_SETTINGS = {
     "commission_pct": "20",       # part de la plateforme sur chaque vente (%)
     "mode_test": "1",             # 1 = inscriptions payantes validées automatiquement (pour tester)
     "moderation": "0",            # 0 = publication directe pour faciliter les tests
+    "maintenance_mode": "0",      # 1 = site en maintenance (admin exempté)
+    "maintenance_message": "Nous effectuons une courte maintenance pour améliorer votre expérience. Nous revenons très vite !",
     "max_video_mb": "500",
     "pay_orange": "+226 70 00 00 00", # Numéro Orange Money officiel
     "pay_moov": "+226 60 00 00 00",   # Numéro Moov Money officiel
@@ -121,7 +123,7 @@ DEFAULT_SETTINGS = {
     "contact_email": "contact@mindgraphix.com",
     "contact_phone": "+226 70 00 00 00",
 }
-PUBLIC_SETTINGS = ["platform_name", "commission_pct", "mode_test", "pay_orange", "pay_moov", "pay_wave",
+PUBLIC_SETTINGS = ["platform_name", "commission_pct", "mode_test", "maintenance_mode", "maintenance_message", "pay_orange", "pay_moov", "pay_wave",
                    "contact_email", "contact_phone", "max_video_mb"]
 
 _local = threading.local()

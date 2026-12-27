@@ -401,6 +401,8 @@ on(/^\/admin\/parametres$/, async () => {
     <h3 class="mt2">Fonctionnement</h3>
     <label class="row"><input type="checkbox" name="mode_test" ${s.mode_test === '1' ? 'checked' : ''}> <span><b>Mode test</b> — valider automatiquement les inscriptions payantes (aucun vrai paiement)</span></label>
     <label class="row"><input type="checkbox" name="moderation" ${s.moderation === '1' ? 'checked' : ''}> <span><b>Modération</b> — vérifier chaque formation avant publication</span></label>
+    <label class="row"><input type="checkbox" name="maintenance_mode" ${s.maintenance_mode === '1' ? 'checked' : ''}> <span><b>Mode maintenance</b> — masquer le site aux visiteurs et apprenants (seul l'admin garde l'accès)</span></label>
+    <label>Message affiché en maintenance</label><input name="maintenance_message" value="${esc(s.maintenance_message || '')}" placeholder="Ex. : Nous revenons très vite !">
     <label>Taille maximale des vidéos (Mo)</label><input type="number" name="max_video_mb" min="1" max="5000" value="${esc(s.max_video_mb)}" style="max-width:160px">
     <h3 class="mt2">Numéros de réception des paiements</h3><p class="muted small">Affichés aux apprenants quand le mode test est désactivé.</p>
     <div class="grid2"><div><label>Orange Money</label><input name="pay_orange" value="${esc(s.pay_orange)}" placeholder="+226 …"></div><div><label>Moov Money</label><input name="pay_moov" value="${esc(s.pay_moov)}"></div><div><label>Wave</label><input name="pay_wave" value="${esc(s.pay_wave)}" placeholder="+226 …"></div></div>
@@ -408,7 +410,7 @@ on(/^\/admin\/parametres$/, async () => {
   $('#f').onsubmit = e => {
     e.preventDefault(); const f = e.target, body = {};
     for (const [k, v] of new FormData(f)) body[k] = v;
-    body.mode_test = f.mode_test.checked ? '1' : '0'; body.moderation = f.moderation.checked ? '1' : '0';
+    body.mode_test = f.mode_test.checked ? '1' : '0'; body.moderation = f.moderation.checked ? '1' : '0'; body.maintenance_mode = f.maintenance_mode.checked ? '1' : '0';
     busy($('button.lg', f), async () => { try { await api('/admin/settings', { method: 'PUT', body: { settings: body } }); S.cfg = await api('/config'); renderNav(); renderFoot(); toast('Paramètres enregistrés', 'ok'); } catch (x) { err($('#e'), x.message); } });
   };
 });
