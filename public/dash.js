@@ -479,7 +479,17 @@ on(/^\/admin\/messages$/, async (_, qy) => {
   dashLayout('admin', 'messages', `<h1>Messages formateurs</h1>
     <p class="muted">Discussion privée directe entre l'administration et chaque formateur.</p>
     ${threads.length ? `<div class="grid2" style="grid-template-columns:280px minmax(0,1fr);align-items:start;gap:16px">
-      <div class="card" style="overflow:hidden">${threads.map(t => `<a href="#/admin/messages?instructor_id=${t.id}" style="display:block;padding:12px 14px;border-bottom:1px solid var(--line);text-decoration:none;background:${t.id === activeId ? 'var(--mint)' : '#fff'};color:var(--ink)"><div class="row spread"><b>${esc(t.name)}</b>${t.count ? `<span class="badge gold">${t.count}</span>` : ''}</div><div class="small muted">${esc(t.last_body ? t.last_body.slice(0, 48) : 'Aucun message')}</div></a>`).join('')}</div>
+      <div class="card" style="overflow:hidden;max-height:70vh;overflow-y:auto">${threads.map(t => {
+        const unread = t.last_sender_role === 'formateur';
+        const av = t.avatar ? `<img src="${esc(safeUrl(t.avatar))}" alt="">` : esc((t.name || '?')[0].toUpperCase());
+        return `<a href="#/admin/messages?instructor_id=${t.id}" class="msg-thread ${t.id === activeId ? 'active' : ''}">
+          <span class="msg-thread-av">${av}${unread ? '<i class="dot-unread" title="Nouveau message"></i>' : ''}</span>
+          <span style="flex:1;min-width:0">
+            <span class="row spread" style="gap:6px"><b style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(t.name)}</b>${t.count ? `<span class="badge ${unread ? 'gold' : 'gray'}">${t.count}</span>` : ''}</span>
+            <span class="small muted" style="display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${unread ? '<b>Formateur :</b> ' : ''}${esc(t.last_body ? t.last_body.slice(0, 52) : 'Aucun message')}</span>
+          </span>
+        </a>`;
+      }).join('')}</div>
       <div class="card pad">${activeId ? `${renderChatThread(d.messages || [])}
         <form id="amform" class="row mt" style="gap:8px;flex-wrap:wrap"><input name="body" required maxlength="2000" placeholder="Répondre au formateur…" style="flex:1;min-width:220px"><button class="btn dark">Envoyer</button></form>` : '<div class="empty">Choisissez un formateur.</div>'}</div>
     </div>` : '<div class="card empty">Aucun formateur inscrit pour le moment.</div>'}`, b);

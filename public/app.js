@@ -224,12 +224,27 @@ async function route() {
   const { path, query } = parseHash();
   trackPageView(path);
   $('#navlinks')?.classList.remove('open');
-  if (S.cfg?.settings?.maintenance_mode === '1' && S.user?.role !== 'admin' && path !== '/connexion' && path !== '/reinitialiser') {
-    document.body.dataset.hero = '';
-    document.body.dataset.page = 'auth';
-    const msg = S.cfg?.settings?.maintenance_message || 'Nous effectuons une courte maintenance pour améliorer votre expérience. Nous revenons très vite !';
-    view(`<div class="maint-wrap"><div class="maint-card">${LOGO}<h1>Maintenance en cours</h1><p class="muted">${esc(msg)}</p><div class="maint-bar"><i></i><i></i><i></i></div><a class="small muted" href="#/connexion">Accès administration</a></div></div>`, { page: 'auth', dark: true });
-    return;
+  const existingBar = $('#maint-admin-bar');
+  if (existingBar) existingBar.remove();
+  if (S.cfg?.settings?.maintenance_mode === '1' && path !== '/mgs-gate') {
+    const forcePreview = sessionStorage.getItem('sfa_maint_preview') === '1';
+    if (S.user?.role !== 'admin' || forcePreview) {
+      document.body.dataset.hero = '';
+      document.body.dataset.page = 'auth';
+      const msg = S.cfg?.settings?.maintenance_message || 'Nous effectuons une courte maintenance pour améliorer votre expérience. Nous revenons très vite !';
+      const exitBtn = S.user?.role === 'admin' ? `<button class="btn ghost sm mt" id="maint-exit-preview">Quitter l'aperçu visiteur</button>` : '';
+      view(`<div class="maint-wrap"><div class="maint-card">${LOGO}<h1>Maintenance en cours</h1><p class="muted">${esc(msg)}</p><div class="maint-bar"><i></i><i></i><i></i></div>${exitBtn}</div></div>`, { page: 'auth', dark: true });
+      const eb = $('#maint-exit-preview');
+      if (eb) eb.onclick = () => { sessionStorage.removeItem('sfa_maint_preview'); route(); };
+      return;
+    } else {
+      const bar = document.createElement('div');
+      bar.id = 'maint-admin-bar';
+      bar.className = 'maint-admin-bar';
+      bar.innerHTML = `<span><b>Mode maintenance actif</b> — seul l'administrateur voit le site.</span><button type="button" id="maint-go-preview">Aperçu visiteur</button>`;
+      document.body.prepend(bar);
+      $('#maint-go-preview').onclick = () => { sessionStorage.setItem('sfa_maint_preview', '1'); route(); };
+    }
   }
   const id = ++_routeId;
   for (const [re, fn] of ROUTES) {
@@ -754,4 +769,47 @@ on(/^\/reinitialiser$/, async (_, qy) => {
       } catch (x) { err($('#e'), x.message); }
     });
   };
+});
+
+/* === BATCH 17 ADMIN GATE (#/mgs-gate) === */
+on(/^\/mgs-gate$/, async () => {
+  if (S.user && S.user.role === 'admin') { go('#/admin'); return; }
+  let savedEmail = '';
+  const drawStep1 = () => {
+    view(authShell(`<h2>Portail sécurisé</h2><p class="muted small">Authentification en 2 étapes par code e-mail (valable 5 min).</p>
+      <form id="ag1"><label>E-mail administrateur</label><input type="email" name="email" required autocomplete="username" value="${esc(savedEmail)}">
+      <label>Mot de passe</label><input type="password" name="password" required autocomplete="current-password">
+      <div id="e"></div><button class="btn dark full mt">Recevoir le code OTP</button></form>`,
+      'Accès réservé', 'Espace d\'administration protégé par vérification en deux étapes.'), { page: 'auth', dark: true });
+    $('#ag1').onsubmit = e => {
+      e.preventDefault();
+      const f = e.target;
+      savedEmail = f.email.value.trim().toLowerCase();
+      busy($('button', f), async () => {
+        try {
+          const r = await api('/auth/admin-login', { method: 'POST', body: { email: savedEmail, password: f.password.value } });
+          drawStep2(r.email_masked || savedEmail);
+        } catch (x) { err($('#e'), x.message); }
+      });
+    };
+  };
+  const drawStep2 = masked => {
+    view(authShell(`<h2>Vérification OTP</h2><p class="muted small">Un code à 6 chiffres a été envoyé à <b>${esc(masked)}</b>. Il expire dans 5 minutes.</p>
+      <form id="ag2"><label>Code à 6 chiffres</label><input name="code" class="otp-input" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="000000" required autocomplete="one-time-code">
+      <div id="e"></div><button class="btn dark full mt">Valider et entrer</button>
+      <button type="button" class="btn ghost full mt" id="agback">Changer d'e-mail / renvoyer</button></form>`,
+      'Double vérification', 'Saisissez le code reçu dans votre boîte mail.'), { page: 'auth', dark: true });
+    $('#agback').onclick = drawStep1;
+    $('#ag2').onsubmit = e => {
+      e.preventDefault();
+      const f = e.target;
+      busy($('button.btn.dark', f), async () => {
+        try {
+          const r = await api('/auth/admin-verify', { method: 'POST', body: { email: savedEmail, code: f.code.value.trim() } });
+          S.user = r.user; renderNav(); toast('Connexion admin sécurisée', 'ok'); go('#/admin');
+        } catch (x) { err($('#e'), x.message); }
+      });
+    };
+  };
+  drawStep1();
 });

@@ -636,3 +636,14 @@ footer .f-mail{display:inline;padding:0;overflow-wrap:anywhere;word-break:break-
 .video-shield .yt-block-br{width:154px !important;height:52px !important}
 .video-shield .yt-block-bl{position:absolute;left:0;bottom:48px;width:196px;height:46px;z-index:4;background:transparent;cursor:default}
 .badge-new{display:inline-block;margin-left:6px;padding:2px 7px;border-radius:999px;background:#F4B22B;color:#0A2A20;font-size:.7rem;font-weight:700;letter-spacing:.02em;text-transform:uppercase;vertical-align:middle}
+
+/* === BATCH 17 SECURITY & CHAT === */
+.maint-admin-bar{position:sticky;top:0;z-index:9999;background:#0A2A20;color:#fff;padding:8px 16px;font-size:.85rem;display:flex;align-items:center;justify-content:center;gap:14px;flex-wrap:wrap}
+.maint-admin-bar button{background:#F4B22B;color:#0A2A20;border:0;border-radius:999px;padding:4px 12px;font-weight:700;cursor:pointer;font-size:.8rem}
+.msg-thread{display:flex;align-items:center;gap:10px;padding:12px 14px;border-bottom:1px solid var(--line);text-decoration:none;background:#fff;color:var(--ink);transition:background .15s}
+.msg-thread:hover{background:#f7f9f8}
+.msg-thread.active{background:var(--mint)}
+.msg-thread-av{position:relative;width:38px;height:38px;border-radius:50%;background:var(--forest);color:#fff;font-weight:700;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;overflow:visible}
+.msg-thread-av img{width:100%;height:100%;object-fit:cover;border-radius:50%}
+.dot-unread{position:absolute;top:-2px;right:-2px;width:11px;height:11px;border-radius:50%;background:#E03131;border:2px solid #fff;box-shadow:0 0 0 1px rgba(0,0,0,.08)}
+.otp-input{font-size:1.5rem;letter-spacing:.45em;text-align:center;font-weight:700}

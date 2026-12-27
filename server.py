@@ -498,6 +498,75 @@ def api_login(ctx):
         bad("E-mail ou mot de passe incorrect", 401)
     if u["status"] == "suspendu":
         bad("Ce compte est suspendu. Contactez l'administration.", 403)
+    if u["role"] == "admin":
+        bad("Accès administrateur réservé au portail sécurisé.", 403)
+    return login_response(ctx, u["id"])
+
+
+
+# === BATCH 17 ADMIN PORTAL & OTP ===
+@route("POST", "/api/auth/admin-login")
+def api_admin_login(ctx):
+    email, pw = ctx.s("email", maxlen=150).lower(), ctx.s("password", maxlen=200)
+    ip = (ctx.h.headers.get("X-Forwarded-For") or "").split(",")[0].strip() or getattr(ctx.h, "client_address", ("unknown", 0))[0]
+    key = "admin|" + ip + "|" + email
+    if too_many_failures(key):
+        bad("Trop de tentatives. Réessayez dans quelques minutes.", 429)
+    u = q1("SELECT * FROM users WHERE email=? AND role='admin'", (email,))
+    if not u or not check_pw(pw, u["pw_hash"], u["pw_salt"]):
+        add_failure(key)
+        bad("Identifiants administrateur invalides.", 401)
+    if u["status"] == "suspendu":
+        bad("Ce compte est suspendu.", 403)
+    code = f"{secrets.randbelow(1000000):06d}"
+    th = sha(f"admin_otp:{u['id']}:{code}")
+    exp = int(time.time()) + 300
+    ex("DELETE FROM password_resets WHERE user_id=? AND used_at=''", (u["id"],))
+    ex("INSERT INTO password_resets(token_hash,user_id,expires,used_at,created_at) VALUES(?,?,?,'',?)",
+       (th, u["id"], exp, now()))
+    brand = setting("platform_name") or "Savoir Faso Académie"
+    body_html = (
+        f"<div style='font-family:system-ui,sans-serif;max-width:520px;margin:0 auto;padding:24px;border:1px solid #e6e2da;border-radius:16px'>"
+        f"<h2 style='color:#0A2A20;margin-top:0'>Code d'accès administrateur</h2>"
+        f"<p>Voici votre code de vérification à usage unique pour vous connecter à <b>{html.escape(brand)}</b> :</p>"
+        f"<div style='font-size:32px;font-weight:800;letter-spacing:8px;text-align:center;padding:16px;background:#f4f7f5;border-radius:12px;color:#0A2A20;margin:20px 0'>{code}</div>"
+        f"<p style='color:#5B6A63;font-size:14px'>Ce code expire dans <b>5 minutes</b>. Si vous n'êtes pas à l'origine de cette demande, ignorez cet e-mail et changez votre mot de passe immédiatement.</p>"
+        f"</div>"
+    )
+    ok, info = _send_brevo_email(u["email"], u["name"], f"Code admin {code} — {brand}", body_html)
+    if not ok:
+        bad("Impossible d'envoyer le code OTP par e-mail. Vérifiez la configuration Brevo.", 500)
+    parts = u["email"].split("@", 1)
+    masked = (parts[0][:2] + "***@" + parts[1]) if len(parts) == 2 else "***"
+    return {"otp_required": True, "email_masked": masked}
+
+
+@route("POST", "/api/auth/admin-verify")
+def api_admin_verify(ctx):
+    email = ctx.s("email", maxlen=150).lower()
+    code = ctx.s("code", maxlen=12).replace(" ", "")
+    ip = (ctx.h.headers.get("X-Forwarded-For") or "").split(",")[0].strip() or getattr(ctx.h, "client_address", ("unknown", 0))[0]
+    key = "admin_otp|" + ip + "|" + email
+    if too_many_failures(key):
+        bad("Trop de tentatives OTP. Réessayez dans quelques minutes.", 429)
+    if len(code) != 6 or not code.isdigit():
+        add_failure(key)
+        bad("Le code doit contenir 6 chiffres.", 400)
+    u = q1("SELECT * FROM users WHERE email=? AND role='admin'", (email,))
+    if not u or u["status"] == "suspendu":
+        add_failure(key)
+        bad("Code invalide ou expiré.", 401)
+    th = sha(f"admin_otp:{u['id']}:{code}")
+    row = q1("SELECT token_hash, expires, used_at FROM password_resets WHERE token_hash=? AND user_id=?", (th, u["id"]))
+    if not row or row["used_at"] or int(row["expires"]) < int(time.time()):
+        add_failure(key)
+        bad("Code invalide ou expiré.", 401)
+    ex("UPDATE password_resets SET used_at=? WHERE token_hash=?", (now(), th))
+    if "log_audit" in globals():
+        try:
+            log_audit(u["id"], "ADMIN_LOGIN_OTP", f"Connexion admin via OTP ({ip})")
+        except Exception:
+            pass
     return login_response(ctx, u["id"])
 
 
@@ -1552,10 +1621,11 @@ def api_staff_msgs(ctx):
         return {"instructor_id": iid, "messages": msgs}
     # admin
     threads = q(
-        "SELECT u.id, u.name, u.email, u.status, "
+        "SELECT u.id, u.name, u.email, u.status, u.avatar, "
         "(SELECT COUNT(*) FROM staff_messages m WHERE m.instructor_id=u.id) AS count, "
         "(SELECT MAX(m.created_at) FROM staff_messages m WHERE m.instructor_id=u.id) AS last_at, "
-        "(SELECT m2.body FROM staff_messages m2 WHERE m2.instructor_id=u.id ORDER BY m2.id DESC LIMIT 1) AS last_body "
+        "(SELECT m2.body FROM staff_messages m2 WHERE m2.instructor_id=u.id ORDER BY m2.id DESC LIMIT 1) AS last_body, "
+        "(SELECT u2.role FROM staff_messages m3 JOIN users u2 ON u2.id=m3.sender_id WHERE m3.instructor_id=u.id ORDER BY m3.id DESC LIMIT 1) AS last_sender_role "
         "FROM users u WHERE u.role='formateur' OR u.id IN (SELECT DISTINCT instructor_id FROM staff_messages) "
         "ORDER BY COALESCE((SELECT MAX(m.id) FROM staff_messages m WHERE m.instructor_id=u.id), 0) DESC, u.id DESC"
     )
