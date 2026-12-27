@@ -87,6 +87,15 @@ CREATE TABLE IF NOT EXISTS password_resets(
   token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   expires INTEGER NOT NULL, used_at TEXT DEFAULT '', created_at TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS i_pr_user ON password_resets(user_id);
+CREATE TABLE IF NOT EXISTS instructor_applications(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  name TEXT NOT NULL, email TEXT NOT NULL, phone TEXT DEFAULT '',
+  specialty TEXT NOT NULL, experience_years INTEGER DEFAULT 0,
+  portfolio_url TEXT DEFAULT '', course_idea TEXT NOT NULL,
+  motivation TEXT NOT NULL, status TEXT DEFAULT 'en_attente',
+  admin_note TEXT DEFAULT '', created_at TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS i_iapp_status ON instructor_applications(status);
 CREATE TABLE IF NOT EXISTS page_views(
   id INTEGER PRIMARY KEY AUTOINCREMENT, day TEXT NOT NULL, path TEXT NOT NULL,
   course_id INTEGER REFERENCES courses(id) ON DELETE SET NULL,
@@ -186,7 +195,7 @@ def ex(sql, args=()):
     postgres = bool(os.environ.get("DATABASE_URL"))
     if postgres:
         match = re.match(r"\s*INSERT\s+INTO\s+([a-z_]+)", sql, re.I)
-        if match and match.group(1).lower() in {"users", "categories", "courses", "sections", "lessons", "enrollments", "quiz_attempts", "payouts", "discussions", "staff_messages", "page_views", "audit_logs"} and "RETURNING" not in sql.upper():
+        if match and match.group(1).lower() in {"users", "categories", "courses", "sections", "lessons", "enrollments", "quiz_attempts", "payouts", "discussions", "staff_messages", "page_views", "audit_logs", "instructor_applications"} and "RETURNING" not in sql.upper():
             sql += " RETURNING id"
     try:
         cur = c.execute(_sql(sql), args)
@@ -413,7 +422,8 @@ def clean_course_fields(ctx):
     return dict(title=title, subtitle=ctx.s("subtitle", maxlen=200), description=ctx.s("description", maxlen=10000),
                 objectives=ctx.s("objectives", maxlen=3000), category_id=cat, price=price, level=level,
                 language=ctx.s("language", "Français", 40) or "Français",
-                cover_color=ctx.i("cover_color") % 8, cover_url=_safe_url(ctx.s("cover_url", maxlen=300)))
+                cover_color=ctx.i("cover_color") % 8, cover_url=_safe_url(ctx.s("cover_url", maxlen=300)),
+                doc_type=(ctx.s("doc_type", "certificat", 20) if ctx.s("doc_type", "certificat", 20) in ("certificat", "attestation") else "certificat"))
 
 
 def earnings(instructor_id=None):
@@ -816,13 +826,65 @@ def api_make_cert(ctx, cid):
 
 @route("GET", r"/api/certificates/([A-Za-z0-9\-]+)")
 def api_cert(ctx, code):
-    r = q1("SELECT ce.code,ce.created_at,u.name AS learner,c.title,c.level,i.name AS instructor,"
+    r = q1("SELECT ce.code,ce.created_at,u.name AS learner,c.title,c.level,c.doc_type,i.name AS instructor,"
            "(SELECT COALESCE(SUM(l.duration),0) FROM lessons l JOIN sections s ON s.id=l.section_id WHERE s.course_id=c.id) AS duration "
            "FROM certificates ce JOIN users u ON u.id=ce.user_id JOIN courses c ON c.id=ce.course_id "
            "JOIN users i ON i.id=c.instructor_id WHERE ce.code=?", (code.upper(),))
     if not r:
         bad("Certificat introuvable — code invalide", 404)
     return r
+
+
+
+# === BATCH 18 INSTRUCTOR APPLICATIONS ===
+@route("POST", "/api/instructor-applications")
+def api_iapp_create(ctx):
+    u = ctx.user
+    name = (ctx.s("name", maxlen=120) or (u["name"] if u else "")).strip()
+    email = (ctx.s("email", maxlen=150) or (u["email"] if u else "")).strip().lower()
+    phone = ctx.s("phone", maxlen=40)
+    specialty = ctx.s("specialty", maxlen=120)
+    exp = max(0, min(60, ctx.i("experience_years")))
+    portfolio = _safe_url(ctx.s("portfolio_url", maxlen=300))
+    course_idea = ctx.s("course_idea", maxlen=300)
+    motivation = ctx.s("motivation", maxlen=2000)
+    if len(name) < 2 or "@" not in email or len(specialty) < 2 or len(course_idea) < 5 or len(motivation) < 10:
+        bad("Veuillez remplir tous les champs obligatoires (nom, e-mail, spécialité, idée de cours et motivation).")
+    if q1("SELECT 1 FROM instructor_applications WHERE email=? AND status='en_attente'", (email,)):
+        bad("Une candidature est déjà en attente de validation pour cet e-mail.")
+    aid = ex(
+        "INSERT INTO instructor_applications(user_id,name,email,phone,specialty,experience_years,portfolio_url,course_idea,motivation,status,admin_note,created_at) "
+        "VALUES(?,?,?,?,?,?,?,?,?,'en_attente','',?)",
+        (u["id"] if u else None, name, email, phone, specialty, exp, portfolio, course_idea, motivation, now()),
+    )
+    return {"id": aid, "status": "en_attente"}
+
+
+@route("GET", "/api/admin/instructor-applications", "admin")
+def api_a_iapp_list(ctx):
+    return {"applications": q("SELECT * FROM instructor_applications ORDER BY CASE WHEN status='en_attente' THEN 0 ELSE 1 END, id DESC LIMIT 200")}
+
+
+@route("POST", r"/api/admin/instructor-applications/(\d+)/decide", "admin")
+def api_a_iapp_decide(ctx, aid):
+    a = q1("SELECT * FROM instructor_applications WHERE id=?", (int(aid),))
+    if not a:
+        bad("Candidature introuvable", 404)
+    action = ctx.s("action", maxlen=20)
+    note = ctx.s("note", maxlen=500)
+    if action not in ("approuver", "refuser"):
+        bad("Action invalide")
+    new_status = "approuve" if action == "approuver" else "refuse"
+    ex("UPDATE instructor_applications SET status=?, admin_note=? WHERE id=?", (new_status, note, a["id"]))
+    promoted = False
+    if new_status == "approuve":
+        target = q1("SELECT id, role FROM users WHERE id=?", (a["user_id"],)) if a["user_id"] else None
+        if not target:
+            target = q1("SELECT id, role FROM users WHERE email=?", (a["email"].lower(),))
+        if target and target["role"] == "apprenant":
+            ex("UPDATE users SET role='formateur' WHERE id=?", (target["id"],))
+            promoted = True
+    return {"ok": True, "status": new_status, "promoted": promoted}
 
 
 # ---------------------------------------------------------------- API : formateur
@@ -849,10 +911,10 @@ def api_i_courses(ctx):
 @route("POST", "/api/instructor/courses", ("formateur", "admin"))
 def api_i_create(ctx):
     f = clean_course_fields(ctx)
-    cid = ex("INSERT INTO courses(title,subtitle,description,objectives,category_id,instructor_id,price,level,language,cover_color,cover_url,status,created_at,updated_at)"
-             " VALUES(?,?,?,?,?,?,?,?,?,?,?,'brouillon',?,?)",
+    cid = ex("INSERT INTO courses(title,subtitle,description,objectives,category_id,instructor_id,price,level,language,cover_color,cover_url,doc_type,status,created_at,updated_at)"
+             " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,'brouillon',?,?)",
              (f["title"], f["subtitle"], f["description"], f["objectives"], f["category_id"], ctx.user["id"], f["price"],
-              f["level"], f["language"], f["cover_color"], f["cover_url"], now(), now()))
+              f["level"], f["language"], f["cover_color"], f["cover_url"], f["doc_type"], now(), now()))
     return {"id": cid}
 
 
@@ -869,9 +931,9 @@ def api_i_get(ctx, cid):
 def api_i_update(ctx, cid):
     c = own_course(ctx, int(cid))
     f = clean_course_fields(ctx)
-    ex("UPDATE courses SET title=?,subtitle=?,description=?,objectives=?,category_id=?,price=?,level=?,language=?,cover_color=?,cover_url=?,updated_at=? WHERE id=?",
+    ex("UPDATE courses SET title=?,subtitle=?,description=?,objectives=?,category_id=?,price=?,level=?,language=?,cover_color=?,cover_url=?,doc_type=?,updated_at=? WHERE id=?",
        (f["title"], f["subtitle"], f["description"], f["objectives"], f["category_id"], f["price"], f["level"], f["language"],
-        f["cover_color"], f["cover_url"], now(), c["id"]))
+        f["cover_color"], f["cover_url"], f["doc_type"], now(), c["id"]))
     return {"ok": True}
 
 

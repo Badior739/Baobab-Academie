@@ -3,7 +3,7 @@
 
 function dashLayout(kind, active, inner, badges = {}) {
   const items = kind === 'admin'
-    ? [['', 'dash', 'Tableau de bord'], ['cours', 'cap', 'Formations', badges.courses], ['paiements', 'card', 'Paiements', badges.payments], ['utilisateurs', 'users', 'Utilisateurs', badges.instructors], ['avis', 'star', 'Avis'], ['certificats', 'award', 'Certificats'], ['messages', 'chat', 'Messages'], ['discussions', 'book', 'Discussions'], ['sessions', 'shield', 'Sessions & Audit'], ['categories', 'folder', 'Catégories'], ['reversements', 'cash', 'Reversements'], ['parametres', 'gear', 'Paramètres']]
+    ? [['', 'dash', 'Tableau de bord'], ['cours', 'cap', 'Formations', badges.courses], ['paiements', 'card', 'Paiements', badges.payments], ['utilisateurs', 'users', 'Utilisateurs', badges.instructors], ['avis', 'star', 'Avis'], ['certificats', 'award', 'Certificats'], ['candidatures', 'user', 'Candidatures'], ['messages', 'chat', 'Messages'], ['discussions', 'book', 'Discussions'], ['sessions', 'shield', 'Sessions & Audit'], ['categories', 'folder', 'Catégories'], ['reversements', 'cash', 'Reversements'], ['parametres', 'gear', 'Paramètres']]
     : [['', 'dash', 'Tableau de bord'], ['cours/nouveau', 'plus', 'Nouvelle formation'], ['revenus', 'cash', 'Mes revenus'], ['messages', 'chat', 'Messages']];
   const base = kind === 'admin' ? '#/admin' : '#/formateur';
   view(`<div class="wrap"><div class="dash"><nav class="side">${items.map(([p, ic, t, b]) => `<a href="${base}${p ? '/' + p : ''}" class="${active === p ? 'on' : ''}">${ico(ic, 19)}<span>${t}</span>${b ? `<span class="tag">${b}</span>` : ''}</a>`).join('')}</nav><div style="min-width:0">${inner}</div></div></div>`, { page: 'dash' });
@@ -79,6 +79,7 @@ function tabInfos(T, c, isNew) {
     <div><label>Niveau</label><select name="level">${['debutant', 'intermediaire', 'avance', 'tous'].map(l => `<option value="${l}" ${c.level === l ? 'selected' : ''}>${LEVELS[l]}</option>`).join('')}</select></div></div>
     <div class="grid2"><div><label>Prix (FCFA) — 0 = gratuit</label><input type="number" name="price" min="0" step="500" value="${c.price}"><div class="hint">Vous touchez ${100 - (+S.cfg.settings.commission_pct)} % de ce prix.</div></div>
     <div><label>Langue</label><input name="language" value="${esc(c.language)}"></div></div>
+    <label>Document délivré à la fin de la formation</label><select name="doc_type"><option value="certificat" ${(c.doc_type || 'certificat') === 'certificat' ? 'selected' : ''}>Certificat de réussite</option><option value="attestation" ${c.doc_type === 'attestation' ? 'selected' : ''}>Attestation de suivi</option></select>
     <label>Description *</label><textarea name="description" style="min-height:160px" placeholder="Présentez la formation, à qui elle s'adresse, ce qu'il faut avoir…">${esc(c.description)}</textarea>
     <label>Ce que les apprenants vont apprendre (un point par ligne)</label><textarea name="objectives" placeholder="Choisir le bon tissu&#10;Prendre des mesures&#10;Coudre une robe">${esc(c.objectives)}</textarea>
     <label>Image de couverture</label>
@@ -746,3 +747,29 @@ on(/^\/admin\/sessions$/, async (_, qy) => {
   });
   _obs.observe(document.documentElement, { childList: true, subtree: true });
 })();
+
+/* === BATCH 18 ADMIN CANDIDATURES FORMATEUR === */
+on(/^\/admin\/candidatures$/, async () => {
+  if (!need('admin')) return;
+  const [d, { b }] = await Promise.all([api('/admin/instructor-applications'), adminBadges()]);
+  const list = d.applications || [];
+  dashLayout('admin', 'candidatures', `<h1 style="margin:0 0 12px">Candidatures formateur</h1>
+    ${list.length ? `<div class="card tablewrap"><table><tr><th>Candidat</th><th>Spécialité & Projet</th><th>Statut</th><th>Date</th><th>Actions</th></tr>
+      ${list.map(a => `<tr>
+        <td><b>${esc(a.name)}</b><div class="small muted">${esc(a.email)}${a.phone ? ' · ' + esc(a.phone) : ''}</div>${a.portfolio_url ? `<a class="small" target="_blank" rel="noopener noreferrer" href="${esc(safeUrl(a.portfolio_url))}">Voir portfolio</a>` : ''}</td>
+        <td><b>${esc(a.specialty)}</b> (${a.experience_years || 0} an(s))<div class="small"><b>Cours :</b> ${esc(a.course_idea)}</div><div class="small muted">${esc(a.motivation)}</div></td>
+        <td><span class="badge ${a.status === 'approuve' ? 'green' : a.status === 'refuse' ? 'red' : 'gold'}">${esc(a.status)}</span></td>
+        <td class="small muted">${fdate(a.created_at)}</td>
+        <td>${a.status === 'en_attente' ? `<div class="row" style="gap:6px"><button class="btn sm" data-ia="approuver:${a.id}">Approuver</button><button class="btn sm red" data-ia="refuser:${a.id}">Refuser</button></div>` : `<span class="small muted">${esc(a.admin_note || 'Traité')}</span>`}</td>
+      </tr>`).join('')}</table></div>` : '<div class="card empty">Aucune candidature pour le moment.</div>'}`, b);
+  $$('[data-ia]').forEach(btn => btn.onclick = async () => {
+    const [action, id] = btn.dataset.ia.split(':');
+    const ok = confirm(action === 'approuver' ? 'Approuver cette candidature ? Si le compte existe, il passera automatiquement en rôle formateur.' : 'Refuser cette candidature ?');
+    if (!ok) return;
+    try {
+      const r = await api('/admin/instructor-applications/' + id + '/decide', { method: 'POST', body: { action } });
+      toast(r.promoted ? 'Candidature approuvée et compte promu formateur !' : 'Candidature mise à jour.', 'ok');
+      route();
+    } catch (x) { toast(x.message, 'err'); }
+  });
+});

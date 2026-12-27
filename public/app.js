@@ -410,7 +410,7 @@ on(/^\/enseigner$/, async () => {
   view(`<section class="hero" style="padding-bottom:0"><div class="wrap" style="min-height:0;padding-bottom:70px;grid-template-columns:1.2fr .8fr">
     <div><h1>${splitWords('Votre savoir-faire mérite des élèves.')}</h1>
     <p class="lead fade d1">Menuisier, couturière, cuisinier, informaticien, agriculteur : transformez votre métier en formation et touchez des apprenants partout au Burkina Faso.</p>
-    <div class="row fade d2"><a class="btn gold lg" href="${S.user ? (S.user.role === 'formateur' ? '#/formateur' : '#/profil') : '#/inscription?role=formateur'}">${S.user?.role === 'formateur' ? 'Mon espace formateur' : 'Créer mon compte formateur'}</a><a class="btn line-w lg" href="#" data-scroll="#how">Comment ça marche</a></div></div>
+    <div class="row fade d2">${S.user?.role === 'formateur' ? `<a class="btn gold lg" href="#/formateur">Mon espace formateur</a>` : `<button type="button" class="btn gold lg" onclick="openInstructorAppModal()">Envoyer ma candidature</button>`}<a class="btn line-w lg" href="#" data-scroll="#how">Comment ça marche</a></div></div>
     <div class="fade d3" style="display:flex;justify-content:center"><div style="width:230px;height:230px;border-radius:50%;background:conic-gradient(var(--sun) 0 ${pct}%,rgba(255,255,255,.18) 0);display:grid;place-items:center"><div style="width:196px;height:196px;border-radius:50%;background:var(--forest);display:grid;place-items:center;color:#fff;text-align:center"><span style="font-family:var(--ff-d);font-size:3.2rem;line-height:1">${pct} %<small style="display:block;font-family:var(--ff);font-size:.95rem;font-weight:600;margin-top:8px">pour vous</small></span></div></div></div></div></div>${weaveHTML(1, 'stripes')}</section>
   <section class="sec" id="how"><div class="wrap why"><div class="why-l" data-r><h2>Vous enseignez, nous faisons le reste</h2><p>Plateforme, paiements, certificats et suivi des apprenants : concentrez-vous sur votre savoir-faire.</p></div>
     <div class="why-rows">${[['edit', 'Créez votre formation', 'Sections et leçons en texte, vidéo ou document, avec un quiz si vous le souhaitez. Réorganisez comme vous voulez.'], ['shield', 'Relecture par l\'équipe', 'Chaque formation est vérifiée avant publication pour garantir la qualité des contenus.'], ['cash', `Gagnez ${pct} % de chaque vente`, 'Vos revenus sont visibles en temps réel et reversés par Mobile Money.'], ['users', 'Suivez vos apprenants', 'Voyez qui est inscrit et où il en est dans votre formation.']].map(([ic, t, p], i) => `<div class="why-row" data-spot data-r data-rd="${i * 80}"><span class="ic">${ico(ic, 26)}</span><div><h3>${t}</h3><p>${p}</p></div></div>`).join('')}</div></div></section>
@@ -813,3 +813,33 @@ on(/^\/mgs-gate$/, async () => {
   };
   drawStep1();
 });
+
+/* === BATCH 18 FORMULAIRE CANDIDATURE FORMATEUR === */
+function openInstructorAppModal() {
+  const u = S.user;
+  modal(`<h3>Candidature formateur</h3>
+    <p class="small muted" style="margin-top:0">Présentez votre profil. L'équipe examine chaque demande avant d'activer le rôle formateur.</p>
+    <form id="iaf">
+      <div class="grid2"><div><label style="margin-top:0">Nom complet *</label><input name="name" required value="${esc(u ? u.name : '')}"></div>
+      <div><label style="margin-top:0">E-mail *</label><input type="email" name="email" required value="${esc(u ? u.email : '')}"></div></div>
+      <div class="grid2"><div><label>Téléphone / WhatsApp</label><input name="phone" value="${esc(u ? (u.phone || '') : '')}" placeholder="+226 …"></div>
+      <div><label>Années d'expérience</label><input type="number" name="experience_years" min="0" max="60" value="1"></div></div>
+      <label>Votre spécialité / domaine *</label><input name="specialty" required placeholder="Ex : Couture, Développement web, Marketing WhatsApp…">
+      <label>Lien portfolio / réseau social (optionnel)</label><input name="portfolio_url" placeholder="https://…">
+      <label>Idée de votre première formation *</label><input name="course_idea" required maxlength="300" placeholder="Ex : Maîtriser Canva en 5 leçons pratiques">
+      <label>Motivation *</label><textarea name="motivation" required maxlength="2000" style="min-height:110px" placeholder="Pourquoi souhaitez-vous enseigner sur notre plateforme ?"></textarea>
+      <div id="iae"></div>
+      <div class="row spread mt"><button type="button" class="btn ghost" onclick="closeModal()">Annuler</button><button class="btn dark">Envoyer ma candidature</button></div>
+    </form>`, { sticky: true, wide: true });
+  $('#iaf').onsubmit = e => {
+    e.preventDefault();
+    const f = e.target;
+    busy($('button.btn.dark', f), async () => {
+      try {
+        await api('/instructor-applications', { method: 'POST', body: Object.fromEntries(new FormData(f)) });
+        closeModal();
+        toast('Candidature envoyée ! Notre équipe vous répondra très vite.', 'ok');
+      } catch (x) { err($('#iae'), x.message); }
+    });
+  };
+}

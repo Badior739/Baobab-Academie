@@ -150,20 +150,30 @@ async function loadQuiz(c) {
 /* ---------- certificat ---------- */
 on(/^\/certificat\/([\w-]+)$/, async ([code]) => {
   const c = await api('/certificates/' + encodeURIComponent(code));
+  const isAtt = c.doc_type === 'attestation';
+  const docTitle = isAtt ? 'Attestation de suivi' : 'Certificat de réussite';
+  const docLead = isAtt ? 'Cette attestation est délivrée à' : 'Ce certificat est décerné à';
   const url = location.origin + '/#/verifier/' + c.code;
-  const band = `style="${patBG('chevron', 0, 64)}"`;
-  view(`<div class="cert-wrap"><div class="row spread noprint mb"><a class="tlink" href="#/mes-formations">${ico('left', 16)}Retour</a><button class="btn dark" onclick="window.print()">${ico('print', 18)}Imprimer ou enregistrer en PDF</button></div>
-  <div class="cert"><div class="band t" ${band}></div><div class="band b" ${band}></div>
-    <div style="width:64px;margin:20px auto 0">${LOGO}</div>
-    <div class="muted" style="font-weight:700;margin-top:8px">${esc(S.cfg.settings.platform_name)}</div>
-    <h1>Certificat de réussite</h1>
-    <p style="margin:0">Ce certificat est décerné à</p>
-    <div class="nm">${esc(c.learner)}</div>
-    <p style="font-size:1.1rem;margin:0 0 6px">pour avoir suivi avec succès la formation</p>
-    <h2 style="color:var(--forest);font-size:clamp(1.3rem,3vw,1.9rem)">${esc(c.title)}</h2>
-    <p class="muted">Durée : ${dur(c.duration)}. Niveau : ${LEVELS[c.level] || ''}. Délivré le ${fdate(c.created_at)}.</p>
-    <div class="sig"><div><b>${esc(c.instructor)}</b><br><span class="muted">Formateur</span></div><div><b>${esc(S.cfg.settings.platform_name)}</b><br><span class="muted">Direction pédagogique</span></div></div>
-    <p class="small muted mt2" style="margin:34px 0 14px">Code de vérification : <b>${esc(c.code)}</b><br>Authenticité contrôlable sur ${esc(url)}</p>
+  const qrUrl = 'https://api.qrserver.com/v1/create-qr-code/?size=140x140&margin=6&color=0A2A20&data=' + encodeURIComponent(url);
+  view(`<div class="cert-wrap"><div class="row spread noprint mb"><a class="tlink" href="#/mes-formations">${ico('left', 16)}Retour</a><button class="btn dark" onclick="window.print()">${ico('print', 18)}Imprimer / Enregistrer en PDF (A4)</button></div>
+  <div class="cert cert-pro">
+    <div class="cert-frame">
+      <div class="cert-top">
+        <div class="cert-logo">${LOGO}</div>
+        <div class="cert-brand">${esc(S.cfg.settings.platform_name)}</div>
+        <div class="cert-sub">${isAtt ? 'Document officiel de suivi' : 'Document officiel de réussite'}</div>
+      </div>
+      <h1 class="cert-h1">${docTitle}</h1>
+      <p class="cert-lead">${docLead}</p>
+      <div class="cert-nm">${esc(c.learner)}</div>
+      <p class="cert-for">pour avoir suivi avec succès la formation</p>
+      <h2 class="cert-course">${esc(c.title)}</h2>
+      <p class="cert-meta">Durée : <b>${dur(c.duration)}</b> · Niveau : <b>${LEVELS[c.level] || 'Tous niveaux'}</b> · Délivré le <b>${fdate(c.created_at)}</b></p>
+      <div class="cert-bottom">
+        <div class="cert-sig"><div><b>${esc(c.instructor)}</b><span>Formateur</span></div><div><b>${esc(S.cfg.settings.platform_name)}</b><span>Direction pédagogique</span></div></div>
+        <div class="cert-qr"><img src="${qrUrl}" alt="QR Code de vérification" width="92" height="92"><div><b>${esc(c.code)}</b><span>Scanner pour vérifier</span></div></div>
+      </div>
+    </div>
   </div></div>`, { page: 'cert' });
   document.body.dataset.hero = '';
 });
