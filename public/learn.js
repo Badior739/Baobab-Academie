@@ -70,8 +70,8 @@ function drawPlayer(c, which) {
     ${c.has_quiz ? `<a class="pl ${mode === 'quiz' ? 'cur' : ''}" href="#/apprendre/${c.id}/quiz">${ck(c.cert.quiz_ok)}<span>Quiz final</span></a>` : ''}
     <a class="pl ${mode === 'fin' ? 'cur' : ''}" href="#/apprendre/${c.id}/fin">${ck(c.cert.certificate)}<span>Certificat et avis</span></a>
     <a class="pl ${mode === 'discussions' ? 'cur' : ''}" href="#/apprendre/${c.id}/discussions">${ico('chat', 16)}<span>Discussions / Q&amp;R</span></a></aside>`;
-  const head = `<div class="row spread mb"><div><a class="small tlink" href="#/mes-formations" style="font-weight:600">${ico('left', 14)}Mes formations</a><h2 style="margin:6px 0 0;font-size:1.5rem">${esc(c.title)}</h2></div>
-    <div style="min-width:200px"><div class="small muted" style="margin-bottom:6px"><b style="color:var(--forest)">${pct} %</b> terminé</div><div class="prog"><i style="width:${pct}%"></i></div></div></div>`;
+  const head = `<div class="row spread mb" style="gap:12px;flex-wrap:wrap"><div><a class="small tlink" href="#/mes-formations" style="font-weight:600">${ico('left', 14)}Mes formations</a><h2 style="margin:6px 0 0;font-size:1.5rem">${esc(c.title)}</h2></div>
+    <div class="row" style="gap:12px;align-items:center;flex-wrap:wrap"><a class="btn sm ${mode === 'discussions' ? 'dark' : 'ghost'}" href="#/apprendre/${c.id}/discussions">${ico('chat', 16)}Discussions / Q&amp;R</a><div style="min-width:180px"><div class="small muted" style="margin-bottom:6px"><b style="color:var(--forest)">${pct} %</b> terminé</div><div class="prog"><i style="width:${pct}%"></i></div></div></div></div>`;
   let main = '';
   if (mode === 'lesson') {
     if (!cur) main = head + emptyBox('book', 'Aucune leçon pour le moment', 'Le formateur n\'a pas encore ajouté de contenu.');
@@ -174,7 +174,7 @@ on(/^\/profil$/, async () => {
   const u = S.user;
   view(`<div class="wrap sec tight narrow"><h1 style="font-size:2rem">Mon profil</h1>
     <form class="card pad" id="f"><div class="row mb"><span class="avatar" id="av" style="width:72px;height:72px;font-size:1.5rem">${u.avatar ? `<img src="${esc(u.avatar)}" alt="">` : esc(u.name[0])}</span>
-      ${u.role !== 'apprenant' ? `<div><label style="margin:0" class="btn ghost sm">${ico('upload', 16)}Changer ma photo<input type="file" id="photo" accept="image/*" style="display:none"></label><div class="hint">JPG ou PNG, 8 Mo maximum</div></div>` : ''}</div>
+      ${u.role !== 'apprenant' ? `<div><label style="margin:0" class="btn ghost sm">${ico('upload', 16)}Changer ma photo<input type="file" id="photo" accept="image/*" style="display:none"></label><div class="hint">JPG, PNG, GIF ou WebP, 1,4 Mo maximum</div></div>` : ''}</div>
       <input type="hidden" name="avatar" value="${esc(u.avatar)}">
       <div class="grid2"><div><label>Nom complet</label><input name="name" required value="${esc(u.name)}"></div><div><label>Téléphone</label><input name="phone" value="${esc(u.phone)}"></div></div>
       <label>Adresse e-mail</label><input value="${esc(u.email)}" disabled>
@@ -183,8 +183,17 @@ on(/^\/profil$/, async () => {
       <div id="e"></div><button class="btn dark mt">Enregistrer</button></form></div>`);
   const ph = $('#photo');
   if (ph) ph.onchange = async e => {
-    const f = e.target.files[0]; if (!f) return;
-    try { const r = await uploadFile(f, 'image'); $('#f').avatar.value = r.url; $('#av').innerHTML = `<img src="${esc(r.url)}" alt="">`; } catch (x) { toast(x.message, 'err'); }
+    const file = e.target.files[0]; if (!file) return;
+    if (file.size > 1.4 * 1024 * 1024) { toast('Image trop lourde (1,4 Mo maximum).', 'err'); return; }
+    toast('Envoi de la photo en cours…');
+    try {
+      const dataUrl = await new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = () => rej(new Error('Lecture du fichier impossible')); fr.readAsDataURL(file); });
+      const b64 = String(dataUrl).split(',')[1] || '';
+      const r = await api('/upload/imgbb', { method: 'POST', body: { image: b64, name: file.name } });
+      $('#f').avatar.value = r.url;
+      $('#av').innerHTML = `<img src="${esc(r.url)}" alt="">`;
+      toast('Photo téléversée — pensez à cliquer sur Enregistrer.', 'ok');
+    } catch (x) { toast(x.message, 'err'); }
   };
   $('#f').onsubmit = e => {
     e.preventDefault();

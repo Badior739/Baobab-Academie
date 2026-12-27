@@ -630,3 +630,9 @@ footer .f-mail{display:inline;padding:0;overflow-wrap:anywhere;word-break:break-
 .maint-bar i:nth-child(1){background:#0A2A20}
 .maint-bar i:nth-child(2){background:#F4B22B;animation-delay:.18s}
 .maint-bar i:nth-child(3){background:#C8472B;animation-delay:.36s}
+
+/* === BATCH 16 FIXES === */
+.video-shield .yt-block-top{height:78px !important}
+.video-shield .yt-block-br{width:154px !important;height:52px !important}
+.video-shield .yt-block-bl{position:absolute;left:0;bottom:48px;width:196px;height:46px;z-index:4;background:transparent;cursor:default}
+.badge-new{display:inline-block;margin-left:6px;padding:2px 7px;border-radius:999px;background:#F4B22B;color:#0A2A20;font-size:.7rem;font-weight:700;letter-spacing:.02em;text-transform:uppercase;vertical-align:middle}

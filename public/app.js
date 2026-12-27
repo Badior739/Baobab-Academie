@@ -74,7 +74,7 @@ function videoEmbed(url) {
   if (!url) return '<div class="empty"><p>Aucune vidéo pour cette leçon.</p></div>';
   let m;
   if ((m = url.match(/(?:youtube\.com\/watch\?v=|youtu\.be\/|youtube\.com\/embed\/)([\w-]{11})/)))
-    return `<div class="video video-shield" oncontextmenu="return false"><iframe src="https://www.youtube-nocookie.com/embed/${m[1]}?rel=0&amp;modestbranding=1&amp;iv_load_policy=3&amp;playsinline=1&amp;fs=0" allowfullscreen allow="accelerometer; encrypted-media; picture-in-picture"></iframe><div class="yt-block-top" aria-hidden="true"></div><div class="yt-block-br" aria-hidden="true"></div></div>`;
+    return `<div class="video video-shield" oncontextmenu="return false"><iframe src="https://www.youtube-nocookie.com/embed/${m[1]}?controls=1&amp;rel=0&amp;modestbranding=1&amp;iv_load_policy=3&amp;playsinline=1&amp;fs=0&amp;disablekb=1" allow="accelerometer; encrypted-media; picture-in-picture" referrerpolicy="strict-origin-when-cross-origin"></iframe><div class="yt-block-top" aria-hidden="true"></div><div class="yt-block-bl" aria-hidden="true"></div><div class="yt-block-br" aria-hidden="true"></div></div>`;
   if ((m = url.match(/vimeo\.com\/(\d+)/)))
     return `<div class="video"><iframe src="https://player.vimeo.com/video/${m[1]}" allowfullscreen></iframe></div>`;
   if (url.startsWith('/media/'))
@@ -95,15 +95,23 @@ function coverHTML(c, o = {}) {
   return `<span class="cover" style="${patBG(patFor(c), c.cover_color || 0)}">${chip}${lv}</span>`;
 }
 
+function isNewCourse(c) {
+  const days = parseInt((S.cfg && S.cfg.settings && S.cfg.settings.new_badge_days) ?? '14', 10);
+  if (!days || days <= 0 || !c.created_at) return false;
+  const ts = Date.parse(String(c.created_at).replace(' ', 'T') + (String(c.created_at).endsWith('Z') ? '' : 'Z'));
+  if (!Number.isFinite(ts)) return false;
+  return (Date.now() - ts) <= days * 86400000;
+}
+
 const courseCard = (c, i = 0) => `
 <a class="cc" href="#/cours/${c.id}" data-r data-rd="${Math.min(i, 5) * 70}">
   ${coverHTML(c)}
   <span class="cc-body">
-    <span class="cc-cat">${esc(shortCat(c.category_name || ''))}</span>
+    <span class="cc-cat">${esc(shortCat(c.category_name || ''))}${isNewCourse(c) ? ' <span class="badge-new">Nouveau</span>' : ''}</span>
     <span class="cc-title">${esc(c.title)}</span>
     <span class="cc-meta"><span>${ico('user', 14)}${esc(c.instructor_name)}</span></span>
     <span class="cc-meta"><span>${ico('book', 14)}${plural(c.lessons_count, 'leçon', 'leçons')}</span><span>${ico('clock', 14)}${dur(c.duration)}</span><span>${ico('users', 14)}${num(c.students)}</span></span>
-    <span class="cc-foot"><span>${c.rating ? stars(c.rating, c.rating_count) : '<span class="small muted">Nouveau</span>'}</span><span class="price ${c.price ? '' : 'free'}">${fcfa(c.price)}</span></span>
+    <span class="cc-foot"><span>${c.rating ? stars(c.rating, c.rating_count) : (isNewCourse(c) ? '<span class="small muted">Nouveau</span>' : '<span class="small muted">Aucun avis</span>')}</span><span class="price ${c.price ? '' : 'free'}">${fcfa(c.price)}</span></span>
   </span>
 </a>`;
 

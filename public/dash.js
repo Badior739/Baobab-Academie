@@ -183,17 +183,10 @@ function lessonModal(l, sectionId, reload) {
       $('#ct').oninput = e => content = e.target.value;
     } else {
       const isVid = t === 'video', up = content && content.startsWith('/media/');
-      cw.innerHTML = `<label>${isVid ? 'Vidéo' : 'Fichier'}</label>
-        ${isVid ? `<input id="ct" placeholder="Collez un lien YouTube ou Vimeo" value="${up ? '' : esc(content)}"><div class="hint">ou téléversez un fichier vidéo (MP4, WebM) :</div>` : '<div class="hint">PDF, Word, PowerPoint, Excel, ZIP…</div>'}
-        <div class="row mt"><label class="btn ghost sm" style="margin:0">${ico('upload', 16)}Téléverser<input type="file" id="fl" accept="${isVid ? 'video/*' : '.pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.zip,.txt'}" style="display:none"></label><span id="fs" class="small muted">${up ? 'Fichier téléversé : ' + esc(content.slice(7)) : ''}</span></div><div class="prog mt hide" id="pg"><i style="width:0"></i></div>
-        ${!isVid ? `<div class="hint mt">Ou collez un lien :</div><input id="ct" placeholder="https://…" value="${up ? '' : esc(content)}">` : ''}`;
+      cw.innerHTML = `<label>${isVid ? 'Lien vidéo (YouTube non répertorié ou Vimeo)' : 'Lien du document (PDF, Google Drive, Dropbox…)'}</label>
+        <input id="ct" placeholder="${isVid ? 'https://youtu.be/... ou https://vimeo.com/...' : 'https://drive.google.com/... ou lien direct .pdf'}" value="${up ? '' : esc(content)}">
+        <div class="hint">${isVid ? 'Publiez la vidéo en mode <b>Non répertorié</b> sur YouTube (ou Vimeo) puis collez son lien ici. L\'envoi de fichier vidéo local est désactivé sur l\'hébergement gratuit.' : 'Hébergez le PDF sur <b>Google Drive</b> (accès « Tous les utilisateurs disposant du lien ») ou Dropbox, puis collez son lien ici.'}</div>`;
       $('#ct').oninput = e => content = e.target.value.trim();
-      $('#fl').onchange = async e => {
-        const file = e.target.files[0]; if (!file) return;
-        $('#pg').classList.remove('hide'); $('#fs').textContent = 'Envoi en cours…';
-        try { const r = await uploadFile(file, isVid ? 'video' : 'document', p => { $('#pg i').style.width = p + '%'; $('#fs').textContent = 'Envoi… ' + p + ' %'; }); content = r.url; $('#ct').value = ''; $('#fs').textContent = r.name + ' téléversé'; }
-        catch (x) { $('#fs').textContent = ''; err($('#e'), x.message); }
-      };
     }
   };
   f.type.onchange = () => { content = ''; drawContent(); };
@@ -276,7 +269,7 @@ on(/^\/admin\/cours$/, async (_, qy) => {
   if (!need('admin')) return;
   const [{ courses }, { b }] = await Promise.all([api('/admin/courses' + (qy.status ? '?status=' + qy.status : '')), adminBadges()]);
   dashLayout('admin', 'cours', `<h1>Formations</h1>
-    <div class="row mb">${[['', 'Toutes'], ['en_attente', 'À valider'], ['publie', 'Publiées'], ['brouillon', 'Brouillons'], ['refuse', 'Refusées']].map(([k, t]) => `<a class="btn sm ${(qy.status || '') === k ? '' : 'ghost'}" href="#/admin/cours${k ? '?status=' + k : ''}">${t}</a>`).join('')}</div>
+    <div class="row mb">${[['', 'Toutes'], ['en_attente', 'À valider'], ['publie', 'Publiées'], ['brouillon', 'Brouillons'], ['refuse', 'Refusées']].map(([k, t]) => `<a class="btn sm ${(qy.status || '') === k ? '' : 'ghost'}" href="#/admin/cours${k ? '?status=' + k : ''}">${t}</a>`).join('')}</div><p class="small muted mb">Règle de gestion : <b>Dépublier</b> retire la formation des nouvelles ventes sans supprimer l'accès ni les certificats des apprenants déjà inscrits. La <b>suppression définitive</b> est réservée aux formations sans inscrits.</p>
     ${courses.length ? `<div class="card tablewrap"><table><tr><th>Formation</th><th>Formateur</th><th>Prix</th><th>Statut</th><th>Actions</th></tr>${courses.map(c => `<tr><td><a href="#/cours/${c.id}"><b>${esc(c.title)}</b></a><div class="small muted">${esc(c.category_name)} · ${c.lessons_count} leçons</div></td><td>${esc(c.instructor_name)}</td><td>${fcfa(c.price)}</td><td>${badge(c.status)}</td>
       <td><div class="row" style="gap:6px;flex-wrap:wrap"><a class="btn sm ghost" href="#/formateur/cours/${c.id}">Éditer</a>${c.status !== 'publie' ? `<button class="btn sm" data-d="publier:${c.id}">Publier</button>` : `<button class="btn sm ghost" data-d="depublier:${c.id}">Dépublier</button>`}${c.status === 'en_attente' ? `<button class="btn sm red" data-d="refuser:${c.id}">Refuser</button>` : ''}<button class="btn sm red" data-cdel="${c.id}">Supprimer</button></div></td></tr>`).join('')}</table></div>` : '<div class="card empty">Aucune formation dans cette catégorie.</div>'}`, b);
   $$('[data-d]').forEach(btn => btn.onclick = async () => {
@@ -403,6 +396,7 @@ on(/^\/admin\/parametres$/, async () => {
     <label class="row"><input type="checkbox" name="moderation" ${s.moderation === '1' ? 'checked' : ''}> <span><b>Modération</b> — vérifier chaque formation avant publication</span></label>
     <label class="row"><input type="checkbox" name="maintenance_mode" ${s.maintenance_mode === '1' ? 'checked' : ''}> <span><b>Mode maintenance</b> — masquer le site aux visiteurs et apprenants (seul l'admin garde l'accès)</span></label>
     <label>Message affiché en maintenance</label><input name="maintenance_message" value="${esc(s.maintenance_message || '')}" placeholder="Ex. : Nous revenons très vite !">
+    <label>Durée du badge « Nouveau » sur les formations (jours)</label><input type="number" name="new_badge_days" min="0" max="365" value="${esc(s.new_badge_days || '14')}" style="max-width:160px"><div class="hint">0 pour désactiver le badge Nouveau.</div>
     <label>Taille maximale des vidéos (Mo)</label><input type="number" name="max_video_mb" min="1" max="5000" value="${esc(s.max_video_mb)}" style="max-width:160px">
     <h3 class="mt2">Numéros de réception des paiements</h3><p class="muted small">Affichés aux apprenants quand le mode test est désactivé.</p>
     <div class="grid2"><div><label>Orange Money</label><input name="pay_orange" value="${esc(s.pay_orange)}" placeholder="+226 …"></div><div><label>Moov Money</label><input name="pay_moov" value="${esc(s.pay_moov)}"></div><div><label>Wave</label><input name="pay_wave" value="${esc(s.pay_wave)}" placeholder="+226 …"></div></div>

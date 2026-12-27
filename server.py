@@ -116,6 +116,7 @@ DEFAULT_SETTINGS = {
     "moderation": "0",            # 0 = publication directe pour faciliter les tests
     "maintenance_mode": "0",      # 1 = site en maintenance (admin exempté)
     "maintenance_message": "Nous effectuons une courte maintenance pour améliorer votre expérience. Nous revenons très vite !",
+    "new_badge_days": "14",       # durée d'affichage du badge Nouveau (0 = désactivé)
     "max_video_mb": "500",
     "pay_orange": "+226 70 00 00 00", # Numéro Orange Money officiel
     "pay_moov": "+226 60 00 00 00",   # Numéro Moov Money officiel
@@ -123,7 +124,7 @@ DEFAULT_SETTINGS = {
     "contact_email": "contact@mindgraphix.com",
     "contact_phone": "+226 70 00 00 00",
 }
-PUBLIC_SETTINGS = ["platform_name", "commission_pct", "mode_test", "maintenance_mode", "maintenance_message", "pay_orange", "pay_moov", "pay_wave",
+PUBLIC_SETTINGS = ["platform_name", "commission_pct", "mode_test", "maintenance_mode", "maintenance_message", "new_badge_days", "pay_orange", "pay_moov", "pay_wave",
                    "contact_email", "contact_phone", "max_video_mb"]
 
 _local = threading.local()
@@ -1349,6 +1350,11 @@ def api_a_settings_upd(ctx):
         v = str(v).strip()[:200]
         if k == "commission_pct":
             v = str(max(0, min(int(v or 0), 90)))
+        if k == "new_badge_days":
+            try:
+                v = str(max(0, min(365, int(v or 0))))
+            except ValueError:
+                bad("Durée du badge Nouveau invalide (0 à 365 jours)")
         if k == "max_video_mb":
             v = str(max(1, min(int(v or 500), 5000)))
         ex("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", (k, v))
