@@ -190,7 +190,13 @@ on(/^\/profil$/, async () => {
       <label>Adresse e-mail</label><input value="${esc(u.email)}" disabled>
       ${u.role !== 'apprenant' ? `<label>Présentation (affichée sur vos formations)</label><textarea name="bio" maxlength="1500">${esc(u.bio)}</textarea>` : `<input type="hidden" name="bio" value="${esc(u.bio)}">`}
       <h3 class="mt2" style="font-size:1.15rem">Changer de mot de passe</h3><div class="grid2"><div><label>Ancien mot de passe</label><input type="password" name="old_password" autocomplete="current-password"></div><div><label>Nouveau mot de passe</label><input type="password" name="new_password" minlength="6" autocomplete="new-password"></div></div>
-      <div id="e"></div><button class="btn dark mt">Enregistrer</button></form></div>`);
+      <div id="e"></div><div class="row spread mt" style="gap:10px;flex-wrap:wrap"><button class="btn dark">Enregistrer</button><button type="button" class="btn ghost sm" id="logout-others">Déconnecter mes autres appareils</button></div><p class="small muted mt" style="margin-bottom:0">Session expirant automatiquement après ${u.role === 'admin' ? '45 minutes' : '60 minutes'} d'inactivité.</p></form></div>`);
+  const lo = $('#logout-others');
+  if (lo) lo.onclick = async () => {
+    if (!confirm('Déconnecter tous vos autres appareils et navigateurs ?')) return;
+    try { await api('/auth/logout-others', { method: 'POST', body: {} }); toast('Autres appareils déconnectés.', 'ok'); }
+    catch (x) { toast(x.message, 'err'); }
+  };
   const ph = $('#photo');
   if (ph) ph.onchange = async e => {
     const file = e.target.files[0]; if (!file) return;

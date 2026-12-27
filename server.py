@@ -21,6 +21,25 @@ PORT = int(os.environ.get("PORT", "8000"))
 HOST = os.environ.get("HOST", "0.0.0.0")
 SECURE_COOKIE = os.environ.get("BAOBAB_HTTPS", "0") == "1" or os.environ.get("VERCEL") == "1"
 SESSION_DAYS = 30
+COOKIE_NAME = "__Host-bs" if SECURE_COOKIE else "bs"
+SESSION_TTL_ADMIN = 45 * 60     # 45 minutes d'inactivité
+SESSION_TTL_USER = 60 * 60      # 60 minutes d'inactivité
+
+
+def _session_ttl(role):
+    return SESSION_TTL_ADMIN if role == "admin" else SESSION_TTL_USER
+
+
+def _cookie_str(value, max_age, name=None):
+    cname = name or COOKIE_NAME
+    return f"{cname}={value}; Path=/; HttpOnly; SameSite=Lax; Max-Age={int(max_age)}" + ("; Secure" if SECURE_COOKIE else "")
+
+
+def _clear_cookies_header(h):
+    h.set_cookie = _cookie_str("", 0, COOKIE_NAME)
+    if COOKIE_NAME != "bs":
+        h.extra_cookies = [_cookie_str("", 0, "bs")]
+
 
 if not os.environ.get("SUPABASE_URL") and not os.environ.get("VERCEL"):
     os.makedirs(UPLOADS, exist_ok=True)
@@ -491,13 +510,22 @@ def api_register(ctx):
 
 
 def login_response(ctx, uid):
+    now_ts = int(time.time())
+    # Supprime l'ancien cookie du navigateur (anti-fixation) et purge les sessions expirées
+    old_tok = ctx.h.get_cookie(COOKIE_NAME) or ctx.h.get_cookie("bs")
+    if old_tok:
+        ex("DELETE FROM sessions WHERE token=?", (sha(old_tok),))
+    ex("DELETE FROM sessions WHERE expires<=?", (now_ts,))
+    _u_log = q1("SELECT name, role FROM users WHERE id=?", (uid,))
+    ttl = _session_ttl(_u_log["role"] if _u_log else "apprenant")
     token = secrets.token_urlsafe(32)
     _ipm, _uas = _req_meta(ctx)
-    ex("INSERT INTO sessions(token,user_id,expires,ip_mask,ua_short,created_at) VALUES(?,?,?,?,?,?)", (sha(token), uid, int(time.time()) + SESSION_DAYS * 86400, _ipm, _uas, now()))
-    _u_log = q1("SELECT name, role FROM users WHERE id=?", (uid,))
+    ex("INSERT INTO sessions(token,user_id,expires,ip_mask,ua_short,created_at) VALUES(?,?,?,?,?,?)", (sha(token), uid, now_ts + ttl, _ipm, _uas, now()))
     if _u_log:
         _audit(ctx, "connexion", "user", uid, f"Connexion ({_u_log['role']})", actor_id=uid, actor_name=_u_log["name"])
-    ctx.h.set_cookie = f"bs={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age={SESSION_DAYS * 86400}" + ("; Secure" if SECURE_COOKIE else "")
+    ctx.h.set_cookie = _cookie_str(token, ttl, COOKIE_NAME)
+    if COOKIE_NAME != "bs":
+        ctx.h.extra_cookies = [_cookie_str("", 0, "bs")]
     return {"user": public_user(q1("SELECT * FROM users WHERE id=?", (uid,)))}
 
 
@@ -588,11 +616,21 @@ def api_admin_verify(ctx):
 
 @route("POST", "/api/auth/logout")
 def api_logout(ctx):
-    tok = ctx.h.get_cookie("bs")
-    if tok:
-        ex("DELETE FROM sessions WHERE token=?", (sha(tok),))
-    ctx.h.set_cookie = "bs=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0" + ("; Secure" if SECURE_COOKIE else "")
+    for cname in (COOKIE_NAME, "bs"):
+        tok = ctx.h.get_cookie(cname)
+        if tok:
+            ex("DELETE FROM sessions WHERE token=?", (sha(tok),))
+    _clear_cookies_header(ctx.h)
     return {"ok": True}
+@route("POST", "/api/auth/logout-others", "auth")
+def api_logout_others(ctx):
+    tok = ctx.h.get_cookie(COOKIE_NAME) or ctx.h.get_cookie("bs")
+    if tok:
+        ex("DELETE FROM sessions WHERE user_id=? AND token<>?", (ctx.user["id"], sha(tok)))
+    else:
+        ex("DELETE FROM sessions WHERE user_id=?", (ctx.user["id"],))
+    return {"ok": True}
+
 
 
 @route("GET", "/api/me")
@@ -2198,6 +2236,7 @@ class Handler(BaseHTTPRequestHandler):
     server_version = "SavoirFasoAcademie/1.0"
     protocol_version = "HTTP/1.1"
     set_cookie = None
+    extra_cookies = None
 
     def log_message(self, fmt, *args):
         if os.environ.get("BAOBAB_QUIET") != "1":
@@ -2215,12 +2254,25 @@ class Handler(BaseHTTPRequestHandler):
         return c[name].value if name in c else None
 
     def current_user(self):
-        tok = self.get_cookie("bs")
+        tok = self.get_cookie(COOKIE_NAME)
         if not tok:
+            if COOKIE_NAME != "bs" and self.get_cookie("bs"):
+                self.extra_cookies = [_cookie_str("", 0, "bs")]
             return None
-        r = q1("SELECT u.* FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token=? AND s.expires>?", (sha(tok), int(time.time())))
-        if r and r["status"] == "suspendu":
+        now_ts = int(time.time())
+        th = sha(tok)
+        r = q1("SELECT u.*, s.expires AS _sess_exp FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token=?", (th,))
+        if not r or int(r["_sess_exp"]) <= now_ts or r["status"] == "suspendu":
+            if r:
+                ex("DELETE FROM sessions WHERE token=?", (th,))
+            _clear_cookies_header(self)
             return None
+        ttl = _session_ttl(r["role"])
+        # Prolonge la session glissante (écrit en base au max 1x/minute pour économiser Aiven)
+        if int(r["_sess_exp"]) - now_ts < ttl - 60:
+            ex("UPDATE sessions SET expires=? WHERE token=?", (now_ts + ttl, th))
+            self.set_cookie = _cookie_str(tok, ttl, COOKIE_NAME)
+        r.pop("_sess_exp", None)
         return r
 
     def send_json(self, status, obj):
@@ -2239,6 +2291,9 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header(k, v)
         if self.set_cookie:
             self.send_header("Set-Cookie", self.set_cookie)
+        if self.extra_cookies:
+            for _ck in self.extra_cookies:
+                self.send_header("Set-Cookie", _ck)
         self.end_headers()
         if self.command != "HEAD":
             self.wfile.write(data)
