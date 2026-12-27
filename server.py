@@ -7,6 +7,7 @@ Serveur 100 % bibliothèque standard Python (aucune installation requise) + SQLi
 Lancer :  python3 server.py        (puis ouvrir http://localhost:8000)
 """
 import decimal
+import html
 import os, sys, json, re, sqlite3, secrets, hashlib, hmac, time, mimetypes, threading, datetime, urllib.parse, urllib.request, urllib.error
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from http.cookies import SimpleCookie
@@ -82,6 +83,10 @@ CREATE INDEX IF NOT EXISTS i_sections ON sections(course_id);
 CREATE INDEX IF NOT EXISTS i_lessons ON lessons(section_id);
 CREATE INDEX IF NOT EXISTS i_enr_user ON enrollments(user_id);
 CREATE INDEX IF NOT EXISTS i_enr_course ON enrollments(course_id);
+CREATE TABLE IF NOT EXISTS password_resets(
+  token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  expires INTEGER NOT NULL, used_at TEXT DEFAULT '', created_at TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS i_pr_user ON password_resets(user_id);
 CREATE TABLE IF NOT EXISTS page_views(
   id INTEGER PRIMARY KEY AUTOINCREMENT, day TEXT NOT NULL, path TEXT NOT NULL,
   course_id INTEGER REFERENCES courses(id) ON DELETE SET NULL,
@@ -1808,6 +1813,116 @@ def api_a_audit(ctx):
         tuple(args),
     )
     return {"logs": rows}
+
+
+
+# === BATCH 13 PASSWORD RESET ===
+def _send_brevo_email(to_email, to_name, subject, html_body):
+    key = os.environ.get("BREVO_API_KEY", "").strip()
+    if not key:
+        return False, "BREVO_API_KEY absente"
+    sender_email = os.environ.get("MAIL_FROM", "contact@mindgraphix.com").strip()
+    sender_name = os.environ.get("MAIL_FROM_NAME", "Savoir Faso Académie").strip()
+    payload = json.dumps({
+        "sender": {"name": sender_name, "email": sender_email},
+        "to": [{"email": to_email, "name": to_name or to_email}],
+        "subject": subject,
+        "htmlContent": html_body,
+    }).encode("utf-8")
+    req = urllib.request.Request(
+        "https://api.brevo.com/v3/smtp/email",
+        data=payload,
+        headers={
+            "api-key": key,
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=12) as resp:
+            return 200 <= resp.status < 300, f"HTTP {resp.status}"
+    except Exception as exc:
+        return False, str(exc)[:180]
+
+
+def _make_reset_link(ctx, user_id):
+    raw_token = secrets.token_urlsafe(32)
+    ex("DELETE FROM password_resets WHERE user_id=? AND (used_at='' OR used_at IS NULL)", (user_id,))
+    ex(
+        "INSERT INTO password_resets(token_hash,user_id,expires,used_at,created_at) VALUES(?,?,?,?,?)",
+        (sha(raw_token), user_id, int(time.time()) + 3600, "", now()),
+    )
+    host = (ctx.h.headers.get("Host") or "academie.mindgraphix.com").strip()
+    scheme = "http" if host.startswith(("localhost", "127.0.0.1")) else "https"
+    base = os.environ.get("PUBLIC_BASE_URL", f"{scheme}://{host}").rstrip("/")
+    return f"{base}/#/reinitialiser?token={raw_token}"
+
+
+@route("POST", "/api/auth/forgot")
+def api_auth_forgot(ctx):
+    ip = (ctx.h.headers.get("X-Forwarded-For") or "").split(",")[0].strip() or getattr(ctx.h, "client_address", ("unknown", 0))[0]
+    if too_many_failures("fp|" + ip):
+        bad("Trop de demandes. Réessayez dans quelques minutes.", 429)
+    add_failure("fp|" + ip)
+    email = ctx.s("email", maxlen=150).lower().strip()
+    if not email or "@" not in email:
+        bad("Veuillez saisir une adresse e-mail valide.")
+    u = q1("SELECT id, name, email, status FROM users WHERE LOWER(email)=?", (email,))
+    if u and u["status"] != "suspendu":
+        link = _make_reset_link(ctx, u["id"])
+        safe_name = html.escape(u["name"] or "")
+        body = (
+            f"<div style='font-family:system-ui,Arial,sans-serif;max-width:560px;margin:0 auto;color:#0f172a'>"
+            f"<h2 style='color:#0A2A20'>Réinitialisation de votre mot de passe</h2>"
+            f"<p>Bonjour {safe_name},</p>"
+            f"<p>Vous avez demandé à réinitialiser le mot de passe de votre compte <b>Savoir Faso Académie</b>.</p>"
+            f"<p style='margin:24px 0'><a href='{html.escape(link)}' style='background:#0A2A20;color:#ffffff;padding:12px 22px;border-radius:10px;text-decoration:none;font-weight:600;display:inline-block'>Choisir un nouveau mot de passe</a></p>"
+            f"<p style='color:#475569;font-size:14px'>Ce lien est valable <b>1 heure</b> et à usage unique. Si vous n'êtes pas à l'origine de cette demande, ignorez simplement cet e-mail.</p>"
+            f"<hr style='border:0;border-top:1px solid #e2e8f0;margin:24px 0'>"
+            f"<p style='color:#64748b;font-size:12px'>Savoir Faso Académie · contact@mindgraphix.com</p></div>"
+        )
+        ok, info = _send_brevo_email(u["email"], u["name"], "Réinitialisation de votre mot de passe — Savoir Faso Académie", body)
+        if "_audit" in globals():
+            _audit(ctx, "reset_demande", "user", u["id"], f"Envoi Brevo: {'OK' if ok else 'ERREUR (' + info + ')'}", actor_id=u["id"], actor_name=u["name"])
+    # Réponse volontairement identique (anti-énumération d'e-mails)
+    return {"ok": True, "message": "Si cette adresse est associée à un compte, un lien de réinitialisation vient d'être envoyé."}
+
+
+@route("POST", "/api/auth/reset")
+def api_auth_reset(ctx):
+    token = ctx.s("token", maxlen=160).strip()
+    pw = ctx.s("password", maxlen=200)
+    if len(token) < 16:
+        bad("Lien de réinitialisation invalide ou incomplet.")
+    if len(pw) < 6:
+        bad("Le mot de passe doit contenir au moins 6 caractères.")
+    th = sha(token)
+    row = q1("SELECT token_hash, user_id, expires, used_at FROM password_resets WHERE token_hash=?", (th,))
+    if not row or row["used_at"]:
+        bad("Ce lien est invalide ou a déjà été utilisé.", 400)
+    if int(row["expires"]) < int(time.time()):
+        bad("Ce lien a expiré. Demandez un nouveau lien.", 400)
+    h, salt = hash_pw(pw)
+    ex("UPDATE users SET pw_hash=?, pw_salt=? WHERE id=?", (h, salt, row["user_id"]))
+    ex("UPDATE password_resets SET used_at=? WHERE token_hash=?", (now(), th))
+    ex("DELETE FROM sessions WHERE user_id=?", (row["user_id"],))
+    u = q1("SELECT name FROM users WHERE id=?", (row["user_id"],))
+    if "_audit" in globals():
+        _audit(ctx, "mot_de_passe_reinitialise", "user", row["user_id"], "Mot de passe réinitialisé via lien sécurisé (sessions révoquées)", actor_id=row["user_id"], actor_name=(u["name"] if u else ""))
+    return {"ok": True}
+
+
+@route("POST", r"/api/admin/users/(\d+)/reset-link", "admin")
+def api_a_user_reset_link(ctx, uid):
+    uid = int(uid)
+    u = q1("SELECT id, name, email FROM users WHERE id=?", (uid,))
+    if not u:
+        bad("Utilisateur introuvable", 404)
+    link = _make_reset_link(ctx, uid)
+    if "_audit" in globals():
+        _audit(ctx, "reset_lien_admin", "user", uid, f"Lien de réinitialisation généré pour {u['email']}")
+    return {"link": link, "email": u["email"], "name": u["name"]}
 
 
 # ---------------------------------------------------------------- données de démonstration

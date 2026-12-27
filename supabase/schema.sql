@@ -238,3 +238,13 @@ CREATE INDEX IF NOT EXISTS i_audit_actor ON audit_logs(actor_id, id DESC);
 ALTER TABLE sessions ADD COLUMN IF NOT EXISTS ip_mask TEXT DEFAULT '';
 ALTER TABLE sessions ADD COLUMN IF NOT EXISTS ua_short TEXT DEFAULT '';
 ALTER TABLE sessions ADD COLUMN IF NOT EXISTS created_at TEXT DEFAULT '';
+
+-- === BATCH 13 PASSWORD RESET ===
+CREATE TABLE IF NOT EXISTS password_resets (
+  token_hash TEXT PRIMARY KEY,
+  user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  expires BIGINT NOT NULL,
+  used_at TEXT DEFAULT '',
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS i_pr_user ON password_resets(user_id);

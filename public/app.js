@@ -572,7 +572,25 @@ on(/^\/connexion$/, async (_, qy) => {
     <div id="e"></div><button class="btn dark block lg mt">Se connecter</button></form>
     <p class="center mt2 muted">Pas encore de compte ? <a href="#/inscription${qy.next ? '?next=' + encodeURIComponent(qy.next) : ''}"><b>Créer un compte</b></a></p>`, 'Reprenez là où vous vous étiez arrêté.', 'Vos formations, votre progression et vos certificats vous attendent.'), { page: 'auth', dark: true });
   $$('.pw-eye').forEach(b => b.onclick = () => { const inp = b.previousElementSibling; const show = inp.type === 'password'; inp.type = show ? 'text' : 'password'; b.textContent = show ? 'Cacher' : 'Voir'; });
-  const fp = $('#forgot-pw'); if (fp) fp.onclick = e => { e.preventDefault(); const mail = S.cfg?.settings?.contact_email || 'contact@baobab-academie.bf'; const tel = S.cfg?.settings?.contact_phone || ''; modal(`<h3>Réinitialiser votre mot de passe</h3><p>Pour sécuriser votre compte, contactez notre équipe depuis l'adresse e-mail liée à votre inscription :</p><p><b>${esc(mail)}</b>${tel ? `<br><span>${esc(tel)}</span>` : ''}</p><div class="right mt"><button class="btn ghost" onclick="closeModal()">Fermer</button></div>`); };
+  const fp = $('#forgot-pw');
+  if (fp) fp.onclick = e => {
+    e.preventDefault();
+    modal(`<h3>Réinitialiser votre mot de passe</h3>
+      <p class="muted">Entrez l'adresse e-mail de votre compte : vous recevrez un lien valable 1 heure.</p>
+      <form id="fpf"><label style="margin-top:0">Adresse e-mail</label><input type="email" name="email" required autocomplete="email" placeholder="ex. nom@domaine.com">
+      <div id="fpe"></div>
+      <div class="row spread mt"><button type="button" class="btn ghost" onclick="closeModal()">Annuler</button><button class="btn dark">Envoyer le lien</button></div></form>`);
+    $('#fpf').onsubmit = ev => {
+      ev.preventDefault();
+      busy($('button.dark', ev.target), async () => {
+        try {
+          const r = await api('/auth/forgot', { method: 'POST', body: { email: ev.target.email.value.trim() } });
+          closeModal();
+          toast(r.message || 'Lien envoyé si le compte existe.', 'ok');
+        } catch (x) { err($('#fpe'), x.message); }
+      });
+    };
+  };
   $('#f').onsubmit = e => { e.preventDefault(); busy($('button.lg', e.target), async () => { try { const r = await api('/auth/login', { method: 'POST', body: Object.fromEntries(new FormData(e.target)) }); S.user = r.user; renderNav(); afterLogin(qy); } catch (x) { err($('#e'), x.message); } }); };
 });
 on(/^\/inscription$/, async (_, qy) => {
@@ -691,3 +709,34 @@ function trackPageView(path) {
     }).catch(() => {});
   } catch (_) {}
 }
+
+/* === BATCH 13 PASSWORD RESET UI === */
+on(/^\/reinitialiser$/, async (_, qy) => {
+  const token = (qy.token || '').trim();
+  view(authShell(`<a class="small muted" href="#/connexion">${ico('left', 14)} Retour à la connexion</a>
+    <h1 class="mt">Nouveau mot de passe</h1>
+    <p class="muted">Choisissez un nouveau mot de passe d'au moins 6 caractères pour sécuriser votre compte.</p>
+    ${token ? `<form id="rf">
+      <label>Nouveau mot de passe</label>
+      <div class="pw-wrap"><input type="password" name="password" required minlength="6" autocomplete="new-password"><button type="button" class="pw-eye" aria-label="Afficher le mot de passe">Voir</button></div>
+      <label>Confirmer le mot de passe</label>
+      <input type="password" name="password2" required minlength="6" autocomplete="new-password">
+      <div id="e"></div>
+      <button class="btn dark block lg mt">Enregistrer le nouveau mot de passe</button>
+    </form>` : '<div class="err">Lien de réinitialisation manquant ou invalide.</div>'}`,
+    'Sécurisez votre compte.', 'Ce lien expire au bout d\'une heure et ne peut être utilisé qu\'une seule fois.'), { page: 'auth', dark: true });
+  $$('.pw-eye').forEach(b => b.onclick = () => { const inp = b.previousElementSibling; const show = inp.type === 'password'; inp.type = show ? 'text' : 'password'; b.textContent = show ? 'Cacher' : 'Voir'; });
+  const rf = $('#rf');
+  if (rf) rf.onsubmit = e => {
+    e.preventDefault();
+    const p1 = rf.password.value, p2 = rf.password2.value;
+    if (p1 !== p2) return err($('#e'), 'Les deux mots de passe ne correspondent pas.');
+    busy($('button.lg', rf), async () => {
+      try {
+        await api('/auth/reset', { method: 'POST', body: { token, password: p1 } });
+        toast('Mot de passe mis à jour ! Vous pouvez vous connecter.', 'ok');
+        go('#/connexion');
+      } catch (x) { err($('#e'), x.message); }
+    });
+  };
+});
