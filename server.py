@@ -42,6 +42,7 @@ CREATE TABLE IF NOT EXISTS courses(
   instructor_id INTEGER NOT NULL REFERENCES users(id), price INTEGER DEFAULT 0,
   level TEXT DEFAULT 'debutant', language TEXT DEFAULT 'Français', cover_color INTEGER DEFAULT 0,
   cover_url TEXT DEFAULT '', status TEXT DEFAULT 'brouillon', review_note TEXT DEFAULT '',
+  doc_type TEXT DEFAULT 'certificat',
   created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS sections(
   id INTEGER PRIMARY KEY AUTOINCREMENT, course_id INTEGER NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
@@ -151,6 +152,11 @@ def db():
                 connect_timeout=10,
                 prepare_threshold=None,
             )
+            try:
+                c.execute("ALTER TABLE courses ADD COLUMN IF NOT EXISTS doc_type TEXT DEFAULT 'certificat'")
+                c.commit()
+            except Exception:
+                pass
         else:
             c = sqlite3.connect(DB_PATH, timeout=30)
             c.row_factory = sqlite3.Row
