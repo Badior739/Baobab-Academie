@@ -104,8 +104,10 @@ async def dispatch(request: Request):
             server.close_db()
 
     await run_in_threadpool(process)
-    return Response(
+    response = Response(
         content=handler.wfile.getvalue(),
         status_code=handler.status,
-        headers=dict(handler.response_headers),
     )
+    for k, v in handler.response_headers:
+        response.headers.append(k, v)
+    return response
