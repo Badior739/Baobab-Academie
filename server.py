@@ -1825,7 +1825,7 @@ def api_a_audit(ctx):
     today = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
     logins_today = q1("SELECT COUNT(*) AS n FROM audit_logs WHERE action='connexion' AND substr(created_at,1,10)=?", (today,))["n"]
     finance_count = q1("SELECT COUNT(*) AS n FROM audit_logs WHERE action IN ('paiement_valide','paiement_refuse','paiement_annule')")["n"]
-    alerts_count = q1("SELECT COUNT(*) AS n FROM audit_logs WHERE action IN ('suppression_paiement_bloquee','session_revoquee','paiement_annule') OR details LIKE '%ERREUR%'")["n"]
+    alerts_count = q1("SELECT COUNT(*) AS n FROM audit_logs WHERE action IN ('suppression_paiement_bloquee','session_revoquee','paiement_annule') OR details LIKE ?", ("%ERREUR%",))["n"]
     actions_list = [r["action"] for r in q("SELECT DISTINCT action FROM audit_logs ORDER BY action")]
     return {
         "logs": rows,
