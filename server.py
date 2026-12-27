@@ -1802,17 +1802,40 @@ def api_a_session_revoke(ctx):
 @route("GET", "/api/admin/audit", "admin")
 def api_a_audit(ctx):
     action = ctx.query.get("action", "").strip()
+    search = ctx.query.get("q", "").strip()
+    days_raw = ctx.query.get("days", "").strip()
     conds, args = [], []
     if action:
         conds.append("action=?")
         args.append(action)
+    if search:
+        like = f"%{search}%"
+        conds.append("(LOWER(actor_name) LIKE LOWER(?) OR LOWER(details) LIKE LOWER(?) OR LOWER(ip_mask) LIKE LOWER(?) OR LOWER(target_id) LIKE LOWER(?) OR LOWER(action) LIKE LOWER(?))")
+        args.extend([like, like, like, like, like])
+    if days_raw in ("1", "7", "30"):
+        cutoff = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=int(days_raw) - 1)).strftime("%Y-%m-%d")
+        conds.append("substr(created_at,1,10)>=?")
+        args.append(cutoff)
     where = (" WHERE " + " AND ".join(conds)) if conds else ""
     rows = q(
         "SELECT id, actor_id, actor_name, action, target_type, target_id, details, ip_mask, ua_short, created_at "
-        "FROM audit_logs" + where + " ORDER BY id DESC LIMIT 150",
+        "FROM audit_logs" + where + " ORDER BY id DESC LIMIT 250",
         tuple(args),
     )
-    return {"logs": rows}
+    today = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
+    logins_today = q1("SELECT COUNT(*) AS n FROM audit_logs WHERE action='connexion' AND substr(created_at,1,10)=?", (today,))["n"]
+    finance_count = q1("SELECT COUNT(*) AS n FROM audit_logs WHERE action IN ('paiement_valide','paiement_refuse','paiement_annule')")["n"]
+    alerts_count = q1("SELECT COUNT(*) AS n FROM audit_logs WHERE action IN ('suppression_paiement_bloquee','session_revoquee','paiement_annule') OR details LIKE '%ERREUR%'")["n"]
+    actions_list = [r["action"] for r in q("SELECT DISTINCT action FROM audit_logs ORDER BY action")]
+    return {
+        "logs": rows,
+        "actions": actions_list,
+        "kpis": {
+            "logins_today": int(logins_today or 0),
+            "finance_count": int(finance_count or 0),
+            "alerts_count": int(alerts_count or 0),
+        },
+    }
 
 
 
@@ -1851,7 +1874,7 @@ def _make_reset_link(ctx, user_id):
     ex("DELETE FROM password_resets WHERE user_id=? AND (used_at='' OR used_at IS NULL)", (user_id,))
     ex(
         "INSERT INTO password_resets(token_hash,user_id,expires,used_at,created_at) VALUES(?,?,?,?,?)",
-        (sha(raw_token), user_id, int(time.time()) + 3600, "", now()),
+        (sha(raw_token), user_id, int(time.time()) + 600, "", now()),
     )
     host = (ctx.h.headers.get("Host") or "academie.mindgraphix.com").strip()
     scheme = "http" if host.startswith(("localhost", "127.0.0.1")) else "https"
@@ -1878,7 +1901,7 @@ def api_auth_forgot(ctx):
             f"<p>Bonjour {safe_name},</p>"
             f"<p>Vous avez demandé à réinitialiser le mot de passe de votre compte <b>Savoir Faso Académie</b>.</p>"
             f"<p style='margin:24px 0'><a href='{html.escape(link)}' style='background:#0A2A20;color:#ffffff;padding:12px 22px;border-radius:10px;text-decoration:none;font-weight:600;display:inline-block'>Choisir un nouveau mot de passe</a></p>"
-            f"<p style='color:#475569;font-size:14px'>Ce lien est valable <b>1 heure</b> et à usage unique. Si vous n'êtes pas à l'origine de cette demande, ignorez simplement cet e-mail.</p>"
+            f"<p style='color:#475569;font-size:14px'>Ce lien est valable <b>10 minutes</b> et à usage unique. Si vous n'êtes pas à l'origine de cette demande, ignorez simplement cet e-mail.</p>"
             f"<hr style='border:0;border-top:1px solid #e2e8f0;margin:24px 0'>"
             f"<p style='color:#64748b;font-size:12px'>Savoir Faso Académie · contact@mindgraphix.com</p></div>"
         )

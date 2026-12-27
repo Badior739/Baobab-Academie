@@ -576,7 +576,7 @@ on(/^\/connexion$/, async (_, qy) => {
   if (fp) fp.onclick = e => {
     e.preventDefault();
     modal(`<h3>Réinitialiser votre mot de passe</h3>
-      <p class="muted">Entrez l'adresse e-mail de votre compte : vous recevrez un lien valable 1 heure.</p>
+      <p class="muted">Entrez l'adresse e-mail de votre compte : vous recevrez un lien valable 10 minutes.</p>
       <form id="fpf"><label style="margin-top:0">Adresse e-mail</label><input type="email" name="email" required autocomplete="email" placeholder="ex. nom@domaine.com">
       <div id="fpe"></div>
       <div class="row spread mt"><button type="button" class="btn ghost" onclick="closeModal()">Annuler</button><button class="btn dark">Envoyer le lien</button></div></form>`);
@@ -724,7 +724,7 @@ on(/^\/reinitialiser$/, async (_, qy) => {
       <div id="e"></div>
       <button class="btn dark block lg mt">Enregistrer le nouveau mot de passe</button>
     </form>` : '<div class="err">Lien de réinitialisation manquant ou invalide.</div>'}`,
-    'Sécurisez votre compte.', 'Ce lien expire au bout d\'une heure et ne peut être utilisé qu\'une seule fois.'), { page: 'auth', dark: true });
+    'Sécurisez votre compte.', 'Ce lien expire au bout de 10 minutes et ne peut être utilisé qu\'une seule fois.'), { page: 'auth', dark: true });
   $$('.pw-eye').forEach(b => b.onclick = () => { const inp = b.previousElementSibling; const show = inp.type === 'password'; inp.type = show ? 'text' : 'password'; b.textContent = show ? 'Cacher' : 'Voir'; });
   const rf = $('#rf');
   if (rf) rf.onsubmit = e => {

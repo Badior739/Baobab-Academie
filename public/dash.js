@@ -338,7 +338,7 @@ on(/^\/admin\/utilisateurs$/, async (_, qy) => {
   $$('[data-url]').forEach(btn => btn.onclick = async () => {
     try {
       const r = await api(`/admin/users/${btn.dataset.url}/reset-link`, { method: 'POST', body: {} });
-      modal(`<h3>Lien de réinitialisation</h3><p class="muted">Pour <b>${esc(r.name)}</b> (${esc(r.email)}). Valable 1 heure, usage unique.</p><input id="rlink" readonly value="${esc(r.link)}" style="width:100%"><div class="row spread mt"><button class="btn ghost" onclick="closeModal()">Fermer</button><button class="btn dark" id="cp-rlink">Copier le lien</button></div>`);
+      modal(`<h3>Lien de réinitialisation</h3><p class="muted">Pour <b>${esc(r.name)}</b> (${esc(r.email)}). Valable 10 minutes, usage unique.</p><input id="rlink" readonly value="${esc(r.link)}" style="width:100%"><div class="row spread mt"><button class="btn ghost" onclick="closeModal()">Fermer</button><button class="btn dark" id="cp-rlink">Copier le lien</button></div>`);
       $('#cp-rlink').onclick = () => { const inp = $('#rlink'); inp.select(); navigator.clipboard?.writeText(r.link).then(() => toast('Lien copié !', 'ok')).catch(() => { document.execCommand('copy'); toast('Lien copié !', 'ok'); }); };
     } catch (x) { toast(x.message, 'err'); }
   });
@@ -606,25 +606,102 @@ async function mountAdminProCharts(range = 14) {
   host.querySelectorAll('[data-rng]').forEach(btn => btn.onclick = () => mountAdminProCharts(+btn.dataset.rng));
 }
 
+/* === BATCH 14 LOGS PRO === */
+const fdatetime = s => {
+  if (!s) return '—';
+  const d = new Date(s.replace(' ', 'T') + (s.endsWith('Z') ? '' : 'Z'));
+  if (Number.isNaN(d.getTime())) return esc(s);
+  return d.toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric' }) + ' à ' + d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+};
+
+const AUDIT_META = {
+  connexion: ['Connexion', 'green'],
+  paiement_valide: ['Paiement validé', 'green'],
+  mot_de_passe_reinitialise: ['Mot de passe changé', 'green'],
+  reset_demande: ['Reset demandé', 'gold'],
+  reset_lien_admin: ['Lien reset admin', 'gold'],
+  paiement_refuse: ['Paiement refusé', 'gold'],
+  paiement_annule: ['Paiement annulé', 'red'],
+  suppression_paiement_bloquee: ['Suppression bloquée', 'red'],
+  session_revoquee: ['Session révoquée', 'red'],
+};
+
+const auditBadge = (action, details = '') => {
+  const [label, col] = AUDIT_META[action] || [action || 'Action', 'gold'];
+  const isErr = String(details || '').includes('ERREUR');
+  const cls = isErr ? 'red' : col;
+  return `<span class="badge ${cls}">${esc(label)}</span>`;
+};
+
 on(/^\/admin\/sessions$/, async (_, qy) => {
   if (!need('admin')) return;
   const tab = qy.tab === 'audit' ? 'audit' : 'sessions';
-  const [d, { b }] = await Promise.all([api(tab === 'audit' ? '/admin/audit' : '/admin/sessions'), adminBadges()]);
-  const body = tab === 'audit'
-    ? (d.logs.length ? `<div class="card tablewrap"><table><tr><th>Date</th><th>Acteur</th><th>Action</th><th>Détails</th><th>IP / Appareil</th></tr>${d.logs.map(l => `<tr><td class="small">${fdate(l.created_at)}</td><td><b>${esc(l.actor_name || 'Système')}</b></td><td><span class="badge gold">${esc(l.action)}</span></td><td class="small">${esc(l.details)}${l.target_id ? ` <span class="muted">(#${esc(l.target_id)})</span>` : ''}</td><td class="small muted">${esc(l.ip_mask)}<br>${esc(l.ua_short)}</td></tr>`).join('')}</table></div>` : '<div class="card empty">Aucune entrée dans le journal d\'activité.</div>')
-    : (d.sessions.length ? `<div class="card tablewrap"><table><tr><th>Membre</th><th>Rôle</th><th>Appareil / IP</th><th>Connecté le</th><th></th></tr>${d.sessions.map(s => `<tr><td><b>${esc(s.name)}</b><div class="small muted">${esc(s.email)}</div></td><td>${esc(s.role)}</td><td class="small">${esc(s.ua_short)}<div class="muted">${esc(s.ip_mask || '—')}</div></td><td class="small">${s.created_at ? fdate(s.created_at) : 'Session existante'}</td><td><button class="btn sm red" data-rev="${esc(s.tid)}">Déconnecter</button></td></tr>`).join('')}</table></div>` : '<div class="card empty">Aucune session active.</div>');
+  let url = '/admin/sessions';
+  if (tab === 'audit') {
+    const pq = new URLSearchParams();
+    if (qy.action) pq.set('action', qy.action);
+    if (qy.q) pq.set('q', qy.q);
+    if (qy.days) pq.set('days', qy.days);
+    url = '/admin/audit' + (pq.toString() ? '?' + pq : '');
+  }
+  const [d, { b }] = await Promise.all([api(url), adminBadges()]);
+  let body = '';
+  if (tab === 'audit') {
+    const k = d.kpis || { logins_today: 0, finance_count: 0, alerts_count: 0 };
+    const acts = d.actions || [];
+    const logs = d.logs || [];
+    body = `<div class="kpis mb">${kpi(k.logins_today, "Connexions aujourd'hui")}${kpi(k.finance_count, 'Actions financières', 'gold')}${kpi(k.alerts_count, 'Alertes / erreurs')}</div>
+      <form class="row mb" id="af" style="gap:8px;flex-wrap:wrap">
+        <input name="q" placeholder="Nom, motif, IP, ID…" value="${esc(qy.q || '')}" style="max-width:230px">
+        <select name="action" style="max-width:210px"><option value="">Toutes les actions</option>${acts.map(a => `<option value="${esc(a)}" ${qy.action === a ? 'selected' : ''}>${esc((AUDIT_META[a] && AUDIT_META[a][0]) || a)}</option>`).join('')}</select>
+        <select name="days" style="max-width:150px">${[['', 'Tout'], ['1', "Aujourd'hui"], ['7', '7 jours'], ['30', '30 jours']].map(([v, l]) => `<option value="${v}" ${(qy.days || '') === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
+        <button class="btn sm">Filtrer</button>
+        <button type="button" class="btn sm ghost" id="csv-audit">Exporter CSV</button>
+      </form>
+      ${logs.length ? `<div class="card tablewrap"><table><tr><th>Date &amp; heure</th><th>Acteur</th><th>Action</th><th>Résumé</th><th>IP / Appareil</th><th></th></tr>${logs.map((l, idx) => `<tr><td class="small" style="white-space:nowrap">${fdatetime(l.created_at)}</td><td><b>${esc(l.actor_name || 'Système')}</b></td><td>${auditBadge(l.action, l.details)}</td><td class="small" style="max-width:340px">${esc(l.details)}${l.target_id ? ` <span class="muted">(#${esc(l.target_id)})</span>` : ''}</td><td class="small muted">${esc(l.ip_mask || '—')}<br>${esc(l.ua_short || '—')}</td><td><button class="btn sm ghost" data-ldet="${idx}">Détails</button></td></tr>`).join('')}</table></div>` : '<div class="card empty">Aucune entrée ne correspond à ces filtres.</div>'}`;
+  } else {
+    const sess = d.sessions || [];
+    body = sess.length ? `<div class="card tablewrap"><table><tr><th>Membre</th><th>Rôle</th><th>Appareil / IP</th><th>Connecté le</th><th></th></tr>${sess.map(s => `<tr><td><b>${esc(s.name)}</b><div class="small muted">${esc(s.email)}</div></td><td>${esc(s.role)}</td><td class="small">${esc(s.ua_short)}<div class="muted">${esc(s.ip_mask || '—')}</div></td><td class="small" style="white-space:nowrap">${s.created_at ? fdatetime(s.created_at) : 'Session existante'}</td><td><button class="btn sm red" data-rev="${esc(s.tid)}">Déconnecter</button></td></tr>`).join('')}</table></div>` : '<div class="card empty">Aucune session active.</div>';
+  }
   dashLayout('admin', 'sessions', `<h1>Sessions &amp; journal d'audit</h1>
-    <p class="muted">Surveillez les connexions des membres, forcez la déconnexion d'un compte et consultez l'historique des actions sensibles.</p>
+    <p class="muted">Surveillez les connexions des membres, forcez la déconnexion d'un compte et explorez l'historique détaillé des actions sensibles.</p>
     <div class="row mb" style="gap:8px"><a class="btn sm ${tab === 'sessions' ? '' : 'ghost'}" href="#/admin/sessions">Sessions actives</a><a class="btn sm ${tab === 'audit' ? '' : 'ghost'}" href="#/admin/sessions?tab=audit">Journal d'audit</a></div>
     ${body}`, b);
-  $$('[data-rev]').forEach(btn => btn.onclick = () => {
-    modal(`<h3>Déconnecter cette session ?</h3><p class="muted">L'utilisateur devra se reconnecter immédiatement.</p><div class="row spread mt"><button class="btn ghost" onclick="closeModal()">Annuler</button><button class="btn red" id="okrev">Déconnecter</button></div>`);
-    $('#okrev').onclick = async () => {
-      closeModal();
-      try { await api('/admin/sessions/revoke', { method: 'POST', body: { tid: btn.dataset.rev } }); toast('Session déconnectée', 'ok'); route(); }
-      catch (x) { toast(x.message, 'err'); }
+
+  if (tab === 'audit') {
+    const logs = d.logs || [];
+    const af = $('#af');
+    if (af) af.onsubmit = e => {
+      e.preventDefault();
+      const pp = new URLSearchParams(); pp.set('tab', 'audit');
+      for (const [k, v] of new FormData(af)) if (v && String(v).trim()) pp.set(k, String(v).trim());
+      go('#/admin/sessions?' + pp.toString());
     };
-  });
+    const ca = $('#csv-audit');
+    if (ca) ca.onclick = () => downloadCSV('journal-audit-savoir-faso.csv', ['Date et heure', 'Acteur', 'Action', 'Cible', 'ID cible', 'Details', 'IP masquee', 'Appareil'], logs.map(l => [fdatetime(l.created_at), l.actor_name || 'Système', (AUDIT_META[l.action] && AUDIT_META[l.action][0]) || l.action, l.target_type || '', l.target_id || '', l.details || '', l.ip_mask || '', l.ua_short || '']));
+    $$('[data-ldet]').forEach(btn => btn.onclick = () => {
+      const l = logs[+btn.dataset.ldet]; if (!l) return;
+      modal(`<h3>Détail de l'événement #${l.id}</h3>
+        <div class="small" style="line-height:1.7">
+          <p><b>Action :</b> ${auditBadge(l.action, l.details)} <span class="muted">(${esc(l.action)})</span></p>
+          <p><b>Date &amp; heure :</b> ${fdatetime(l.created_at)}</p>
+          <p><b>Acteur :</b> ${esc(l.actor_name || 'Système')} ${l.actor_id ? `<span class="muted">(ID #${l.actor_id})</span>` : ''}</p>
+          <p><b>Cible :</b> ${esc(l.target_type || '—')} ${l.target_id ? `#${esc(l.target_id)}` : ''}</p>
+          <p><b>Détails :</b><br>${esc(l.details || '—')}</p>
+          <p><b>IP masquée :</b> ${esc(l.ip_mask || '—')} &nbsp;·&nbsp; <b>Appareil :</b> ${esc(l.ua_short || '—')}</p>
+        </div>
+        <div class="right mt"><button class="btn ghost" onclick="closeModal()">Fermer</button></div>`);
+    });
+  } else {
+    $$('[data-rev]').forEach(btn => btn.onclick = () => {
+      modal(`<h3>Déconnecter cette session ?</h3><p class="muted">L'utilisateur devra se reconnecter immédiatement.</p><div class="row spread mt"><button class="btn ghost" onclick="closeModal()">Annuler</button><button class="btn red" id="okrev">Déconnecter</button></div>`);
+      $('#okrev').onclick = async () => {
+        closeModal();
+        try { await api('/admin/sessions/revoke', { method: 'POST', body: { tid: btn.dataset.rev } }); toast('Session déconnectée', 'ok'); route(); }
+        catch (x) { toast(x.message, 'err'); }
+      };
+    });
+  }
 });
 
 // Hook automatique de montage des courbes SVG sur #/admin après le rendu de route()
