@@ -77,8 +77,11 @@ function videoEmbed(url) {
     return `<div class="video video-shield" oncontextmenu="return false"><iframe src="https://www.youtube-nocookie.com/embed/${m[1]}?controls=1&amp;rel=0&amp;modestbranding=1&amp;iv_load_policy=3&amp;playsinline=1&amp;fs=0&amp;disablekb=1" allow="accelerometer; encrypted-media; picture-in-picture" referrerpolicy="strict-origin-when-cross-origin"></iframe><div class="yt-block-top" aria-hidden="true"></div><div class="yt-block-bl" aria-hidden="true"></div><div class="yt-block-br" aria-hidden="true"></div></div>`;
   if ((m = url.match(/vimeo\.com\/(\d+)/)))
     return `<div class="video"><iframe src="https://player.vimeo.com/video/${m[1]}" allowfullscreen></iframe></div>`;
-  if (url.startsWith('/media/'))
-    return `<div class="video"><video controls controlsList="nodownload" preload="metadata" src="${esc(url)}"></video></div>`;
+  if (url.startsWith('/media/') || /\.(mp4|webm|mov|m4v)(\?.*)?$/i.test(url)) {
+    const vsu = url.startsWith('/media/') ? url : safeUrl(url);
+    if (!vsu) return '<div class="empty"><p>Lien vidéo invalide.</p></div>';
+    return `<div class="video" oncontextmenu="return false"><video controls controlsList="nodownload" disablePictureInPicture preload="metadata" src="${esc(vsu)}"></video></div>`;
+  }
   const su = safeUrl(url);
   if (!su) return '<div class="empty"><p>Lien vidéo invalide.</p></div>';
   return `<div class="card pad"><p>Cette vidéo est hébergée sur un autre site.</p><a class="btn" href="${esc(su)}" target="_blank" rel="noopener noreferrer">Ouvrir la vidéo ${ico('arrow-ur', 16)}</a></div>`;

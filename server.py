@@ -1289,6 +1289,36 @@ def media_allowed(user, fname):
 
 
 
+
+# === BATCH 20 VPS MEDIA SIGNED UPLOAD ===
+@route("POST", "/api/upload/vps-sign", ("formateur", "admin"))
+def api_upload_vps_sign(ctx):
+    base = os.environ.get("MEDIA_UPLOAD_BASE", "").strip().rstrip("/")
+    secret = os.environ.get("MEDIA_UPLOAD_SECRET", "").strip()
+    if not base or not secret:
+        bad("Serveur média VPS non configuré (MEDIA_UPLOAD_BASE / MEDIA_UPLOAD_SECRET).", 400)
+    kind = ctx.s("kind", maxlen=20).lower()
+    name = os.path.basename(ctx.s("name", maxlen=120)) or "fichier"
+    ext = ("." + name.rsplit(".", 1)[-1].lower()) if "." in name else ""
+    vid_ext = {".mp4", ".webm", ".mov", ".m4v"}
+    doc_ext = {".pdf", ".doc", ".docx", ".ppt", ".pptx", ".xls", ".xlsx", ".zip", ".txt"}
+    if kind == "video":
+        if ext not in vid_ext:
+            bad("Format vidéo non autorisé. Utilisez MP4, WebM, MOV ou M4V.")
+        max_mb = 300
+    elif kind == "document":
+        if ext not in doc_ext:
+            bad("Format document non autorisé. Utilisez PDF, DOCX, PPTX, XLSX, ZIP ou TXT.")
+        max_mb = 30
+    else:
+        bad("Type de fichier invalide.")
+    exp = str(int(time.time()) + 600)
+    msg = f"{kind}:{ext}:{exp}".encode("utf-8")
+    sig = hmac.new(secret.encode("utf-8"), msg, hashlib.sha256).hexdigest()
+    q_params = urllib.parse.urlencode({"kind": kind, "name": name, "exp": exp, "sig": sig})
+    return {"uploadUrl": f"{base}/upload?{q_params}", "expires": int(exp), "maxMb": max_mb}
+
+
 # === IMGBB COVER UPLOAD ===
 @route("POST", "/api/upload/imgbb", ("formateur", "admin"))
 def api_upload_imgbb(ctx):

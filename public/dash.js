@@ -184,10 +184,54 @@ function lessonModal(l, sectionId, reload) {
       $('#ct').oninput = e => content = e.target.value;
     } else {
       const isVid = t === 'video', up = content && content.startsWith('/media/');
-      cw.innerHTML = `<label>${isVid ? 'Lien vidéo (YouTube non répertorié ou Vimeo)' : 'Lien du document (PDF, Google Drive, Dropbox…)'}</label>
-        <input id="ct" placeholder="${isVid ? 'https://youtu.be/... ou https://vimeo.com/...' : 'https://drive.google.com/... ou lien direct .pdf'}" value="${up ? '' : esc(content)}">
-        <div class="hint">${isVid ? 'Publiez la vidéo en mode <b>Non répertorié</b> sur YouTube (ou Vimeo) puis collez son lien ici. L\'envoi de fichier vidéo local est désactivé sur l\'hébergement gratuit.' : 'Hébergez le PDF sur <b>Google Drive</b> (accès « Tous les utilisateurs disposant du lien ») ou Dropbox, puis collez son lien ici.'}</div>`;
+      cw.innerHTML = `<label>${isVid ? 'Vidéo (fichier local VPS ou lien YouTube / Vimeo)' : 'Document (fichier local VPS ou lien externe)'}</label>
+        <input id="ct" placeholder="${isVid ? 'https://media.mindgraphix.com/... ou https://youtu.be/...' : 'https://media.mindgraphix.com/... ou Google Drive'}" value="${up ? '' : esc(content)}">
+        <div class="row mt" style="gap:10px;align-items:center;flex-wrap:wrap">
+          <label class="btn ghost sm" style="margin:0">${ico('upload', 16)}${isVid ? 'Téléverser une vidéo (max 300 Mo)' : 'Téléverser un PDF / document (max 30 Mo)'}<input type="file" id="vps-fl" accept="${isVid ? '.mp4,.webm,.mov,.m4v,video/*' : '.pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.zip,.txt'}" style="display:none"></label>
+          <span id="vps-fs" class="small muted"></span>
+        </div>
+        <div class="prog mt hide" id="vps-pg"><i style="width:0"></i></div>
+        <div class="hint">${isVid ? 'Les vidéos téléversées sur le VPS s\'affichent sans aucun logo ni lien YouTube. Vous pouvez aussi coller un lien YouTube non répertorié ou Vimeo.' : 'PDF, Word, PowerPoint, Excel, ZIP ou TXT stockés directement sur votre VPS.'}</div>`;
       $('#ct').oninput = e => content = e.target.value.trim();
+      $('#vps-fl').onchange = async e => {
+        const file = e.target.files[0]; if (!file) return;
+        const maxBytes = (isVid ? 300 : 30) * 1024 * 1024;
+        if (file.size > maxBytes) { err($('#e'), `Fichier trop lourd (max ${isVid ? 300 : 30} Mo).`); return; }
+        err($('#e'), '');
+        $('#vps-pg').classList.remove('hide'); $('#vps-pg i').style.width = '0%';
+        $('#vps-fs').textContent = 'Préparation de l\'envoi sécurisé…';
+        try {
+          const sign = await api('/upload/vps-sign', { method: 'POST', body: { kind: isVid ? 'video' : 'document', name: file.name } });
+          const res = await new Promise((resolve, reject) => {
+            const x = new XMLHttpRequest();
+            x.open('POST', sign.uploadUrl);
+            x.upload.onprogress = ev => {
+              if (ev.lengthComputable) {
+                const pct = Math.round((ev.loaded / ev.total) * 100);
+                $('#vps-pg i').style.width = pct + '%';
+                $('#vps-fs').textContent = 'Envoi vers le VPS… ' + pct + ' %';
+              }
+            };
+            x.onload = () => {
+              let data = {};
+              try { data = JSON.parse(x.responseText || '{}'); } catch (_) {}
+              if (x.status >= 200 && x.status < 300 && data.url) resolve(data);
+              else reject(new Error(data.error || ('Erreur upload HTTP ' + x.status)));
+            };
+            x.onerror = () => reject(new Error('Impossible de joindre le serveur média VPS.'));
+            x.send(file);
+          });
+          content = res.url;
+          $('#ct').value = res.url;
+          $('#vps-pg i').style.width = '100%';
+          $('#vps-fs').textContent = 'Envoyé : ' + res.name;
+          toast('Fichier téléversé sur le VPS !', 'ok');
+        } catch (x) {
+          $('#vps-fs').textContent = '';
+          $('#vps-pg').classList.add('hide');
+          err($('#e'), x.message);
+        }
+      };
     }
   };
   f.type.onchange = () => { content = ''; drawContent(); };
